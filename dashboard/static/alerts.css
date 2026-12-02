@@ -1,0 +1,399 @@
+/*
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/* QMS Alert Builder, Governance Card, Row Actions, and Alerts Bell Coverage Styles */
+
+:root {
+  --alert-col-width: 112px;
+}
+
+col.col-alert {
+  width: var(--alert-col-width);
+}
+
+.console-table thead th.cell-alert {
+  text-align: center;
+}
+
+.console-table tbody tr td.cell-alert {
+  padding: 7px 4px;
+  text-align: center;
+  min-width: var(--alert-col-width);
+}
+
+.btn-row-alert {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--brand-blue);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.btn-row-alert:hover {
+  background: var(--brand-blue-soft);
+  border-color: var(--brand-blue);
+}
+.btn-row-alert.btn-mini {
+  padding: 3px 7px;
+  background: var(--bg-surface);
+  color: var(--brand-blue);
+  border-color: var(--border-strong);
+  font-size: 11px;
+  font-weight: 600;
+}
+.btn-row-alert.btn-mini:hover {
+  background: var(--brand-blue-soft);
+  border-color: var(--brand-blue);
+}
+
+.qms-link-btn {
+  text-decoration: none;
+}
+
+.qms-inline-badge {
+  min-width: auto;
+}
+
+.qms-muted-dash {
+  color: var(--text-muted);
+}
+
+.qms-btn-group {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.qms-btn-group-md {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Governance & Active Assist Summary Card */
+.qms-gov-card {
+  padding: 12px 14px;
+  background: var(--bg-app);
+  margin-bottom: 12px;
+}
+.qms-gov-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.qms-gov-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.qms-gov-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 11.5px;
+}
+.qms-gov-tile {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.qms-gov-tile-label {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.qms-gov-tile-value {
+  margin-top: 4px;
+}
+
+/* Alerts Bell Coverage */
+.alerts-pop-coverage-note {
+  padding: 6px 14px;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--bg-app);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.alerts-pop-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.alert-cov-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.alert-cov-pill.active {
+  background: var(--sev-ok-bg);
+  color: var(--sev-ok-text);
+  border-color: var(--sev-ok-border);
+}
+.alert-cov-pill.disabled {
+  background: var(--sev-unknown-bg);
+  color: var(--sev-unknown-text);
+  border-color: var(--sev-unknown-border);
+}
+.alert-cov-pill.alert-row-link {
+  padding: 3px 7px;
+  font-size: 11px;
+  line-height: 1.25;
+  transition: filter 0.12s ease, text-decoration-color 0.12s ease;
+}
+.alert-cov-pill.alert-row-link:hover {
+  text-decoration: underline;
+  filter: brightness(0.96);
+}
+
+/* Drawer Alert Builder Card */
+.qms-alert-card {
+  padding: 12px 14px;
+  background: var(--bg-app);
+}
+.qms-alert-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.qms-alert-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.qms-alert-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.qms-alert-banner {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.qms-alert-banner.info {
+  background: var(--brand-blue-soft);
+  border-color: var(--border-strong);
+  color: var(--brand-blue);
+}
+.qms-alert-banner.warning {
+  background: var(--sev-warning-bg);
+  border-color: var(--sev-warning-border);
+  color: var(--sev-warning-text);
+}
+.qms-alert-banner.error {
+  background: var(--sev-critical-bg);
+  border-color: var(--sev-critical-border);
+  color: var(--sev-critical-text);
+}
+.qms-alert-banner.active {
+  background: var(--sev-ok-bg);
+  border-color: var(--sev-ok-border);
+  color: var(--sev-ok-text);
+}
+.qms-alert-banner.disabled {
+  background: var(--sev-unknown-bg);
+  border-color: var(--sev-unknown-border);
+  color: var(--sev-unknown-text);
+}
+.qms-existing-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.qms-existing-name {
+  margin-top: 3px;
+  font-size: 11px;
+}
+.qms-existing-note {
+  margin-top: 6px;
+  font-size: 11px;
+  opacity: 0.9;
+}
+
+/* Notification Channels Picker */
+.qms-channel-box {
+  margin-top: 10px;
+  padding: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+.qms-channel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.qms-channel-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.qms-channel-empty {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 6px 2px;
+}
+.qms-channel-list {
+  max-height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.qms-channel-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 11.5px;
+}
+.qms-channel-item:hover {
+  background: var(--bg-hover);
+}
+.qms-channel-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.qms-channel-name {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qms-channel-target {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Builder Actions, Code Previews, and Toast */
+.qms-alert-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.qms-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 5px;
+  border: 1px solid var(--brand-blue);
+  background: var(--brand-blue);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+.qms-btn-primary:hover:not(:disabled) {
+  background: var(--brand-blue-hover);
+}
+.qms-btn-primary:disabled,
+.btn-mini:disabled,
+.drawer-thresh-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.qms-section-label {
+  margin-top: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+.qms-gcloud-details {
+  margin-top: 8px;
+}
+.qms-gcloud-summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--brand-blue);
+}
+.qms-alert-pre {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.qms-toast-error {
+  position: fixed;
+  bottom: 18px;
+  right: 18px;
+  z-index: 250;
+  max-width: 420px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: var(--sev-critical-bg);
+  border: 1px solid var(--sev-critical-border);
+  color: var(--sev-critical-text);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+}

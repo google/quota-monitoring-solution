@@ -1,723 +1,519 @@
-# Quota Monitoring and Alerting
+# Google Cloud Quota Monitoring Solution (QMS v6)
 
-> An easy-to-deploy Looker Studio Dashboard with alerting capabilities, showing
-usage and quota limits in an organization or folder.
+<p align="left">
+  <img src="dashboard/static/logo.png" alt="Cloud Quota Monitoring" width="90">
+</p>
 
-Google Cloud enforces [quotas](https://cloud.google.com/docs/quota) on resource
-usage for project owners, setting a limit on how much of a particular Google
-Cloud resource your project can use. Each quota limit represents a specific
-countable resource, such as the number of API requests made per day to the
-number of load balancers used concurrently by your application.
+> Organization-wide Google Cloud quota monitoring, 7-day and 30-day peak utilization tracking, Quota Adjuster posture visibility, and a self-hosted Cloud Console-style dashboard on Cloud Run protected by Direct Cloud Run Identity-Aware Proxy (IAP) and per-user `cloudquotas.viewer` authorization.
 
-Quotas are enforced for a variety of reasons:
+---
 
-*   To protect the community of Google Cloud users by preventing unforeseen
-    spikes in usage.
-*   To help you manage resources. For example, you can set your own limits on
-    service usage while developing and testing your applications.
+## Contents
 
-We are introducing a new custom quota monitoring and alerting solution for
-Google Cloud customers.
+* [1. Overview](#1-overview)
+  * [Key Capabilities in v6](#key-capabilities-in-v6)
+* [2. Architecture](#2-architecture)
+  * [2.1 Handling Compute Engine CPU/GPU Family Quotas & Cloud Storage Egress Quotas](#21-handling-compute-engine-cpugpu-family-quotas--cloud-storage-egress-quotas)
+* [3. Repository Layout](#3-repository-layout)
+  * [Subdirectories & System Boundaries](#subdirectories--system-boundaries)
+  * [Global Invariants](#global-invariants)
+  * [Global Side Effects](#global-side-effects)
+  * [System Verification](#system-verification)
+* [4. Deployment Guide](#4-deployment-guide)
+  * [4.1 Before You Begin (Key Google Cloud Concepts & Prerequisites)](#41-before-you-begin-key-google-cloud-concepts--prerequisites)
+  * [4.2 Step-by-Step Deployment](#42-step-by-step-deployment)
+  * [4.3 Opening the Dashboard & Granting Access to Teammates](#43-opening-the-dashboard--granting-access-to-teammates)
+  * [4.4 Troubleshooting & Updating](#44-troubleshooting--updating)
+* [5. Local Development & Testing](#5-local-development--testing)
+* [6. Cost](#6-cost)
+  * [6.1 Cost Components](#61-cost-components)
+  * [6.2 Estimated Monthly Cost & Scaling by Project Count](#62-estimated-monthly-cost--scaling-by-project-count)
+* [7. Getting Support & Contributing](#7-getting-support--contributing)
 
-## 1. Summary
+---
 
-Quota Monitoring Solution is a stand-alone application of an easy-to-deploy
-Looker Studio dashboard with alerting capabilities showing all usage and quota
-limits in an organization or folder.
+## 1. Overview
 
-### 1.1 Four Initial Features
+Google Cloud enforces [quotas](https://cloud.google.com/docs/quota) on resource usage across projects, folders, and organizations. **Quota Monitoring Solution (QMS v6)** provides an automated, low-cost, organization-wide quota observability platform built on **Cloud Run**, **BigQuery**, the **Cloud Quotas API**, and **Cloud Monitoring PromQL**.
 
-![key-features](img/quota_monitoring_key_features.png)
+![QMS v6 Dashboard](img/qms-v6-dashboard.png)
 
-*The data refresh rate depends on the configured frequency to run the
-application.
+### Key Capabilities in v6
+
+* **Accurate Quota Utilization Semantics**: Normalizes rate-quota consumption (`serviceruntime.googleapis.com/quota/rate/net_usage`) to the exact enforcement interval (`refreshInterval`: per-second such as Cloud Storage egress bandwidth `storage.googleapis.com/google_egress_bandwidth` and `internet_egress_bandwidth`, per-minute, per-100-seconds, or per-day on `US/Pacific` boundaries) and joins usage to authoritative limits via `QuotaInfo.quotaId ≡ limit_name` from the **Cloud Quotas API** (`cloudquotas.googleapis.com`).
+* **Compute Engine Generation 1 & Generation 2 Custom-Dimension Family Quotas**: Full support for both dedicated family metrics (`n2_cpus`, `c3_cpus`, `nvidia_l4_gpus`, `gpus_all_regions`, etc. on `monitored_resource="consumer_quota"`) and **Generation 2 custom-dimension family quotas** (`compute.googleapis.com/cpus_per_vm_family/<VM_FAMILY>`, `compute.googleapis.com/gpus_per_gpu_family/<GPU_FAMILY>`, `compute.googleapis.com/local_ssd_total_storage_per_vm_family/<VM_FAMILY>`, `compute.googleapis.com/tpus_per_tpu_family/<TPU_FAMILY>` emitted on `monitored_resource="compute.googleapis.com/Location"` with `vm_family` / `gpu_family` / `tpu_family` labels), resolving per-family regional limits using 4-tier `dimensionsInfos` specificity precedence (`location + family` > `family default` > `location default` > `global default`).
+* **Comparability Guardrails**: Automatically detects and withholds non-comparable pairings (such as project-aggregate usage vs. per-user limits `dimensions: ["user"]`) and normalizes unlimited quota sentinels (`9223372036854775807` and `-1`), surfacing full telemetry in a dedicated **Data Quality & Guardrails** tab.
+* **7-Day & 30-Day Peak Tracking**: Stores daily peak and current usage in a partitioned, clustered BigQuery table (`quota_daily`, 400-day retention) backed by six precomputed BigQuery views (`quota_latest`, `quota_peaks`, `quota_risk`, `quota_movers`, `quota_hierarchy`, `quota_quality`).
+* **Active Assist Service Limit (Quota) Recommender Integration**: Enriches daily quota rollups with insights from `google.resourcemanager.serviceLimit.Recommender` (`recommender.googleapis.com`), surfacing active high-utilization recommendations (`Active Assist` badge and quick-filter chip), per-quota **Quota Adjuster eligibility** (`isAutoAdjustable`), and whether **Quota Increase Requests (QIR)** are permitted or fixed by service design (`allowsQuotaIncreaseRequest`).
+* **Self-Hosted Cloud Console UI (`qms-dashboard`)**: Fast, zero-dependency Cloud Console design featuring cascading searchable dropdowns (`Project`, `Service`, `Quota Metric`), instant threshold filters (`All`, `>= 50%`, `>= 80%`, `>= 90%`, `Recommended`), a 30-day interactive trend drawer, **7d Movers**, and **Org & Folder Hierarchy** rollups (including read-only **Quota Adjuster** status and **Recommended** quota counts per project).
+* **Direct Cloud Run IAP + Per-User IAM Scoping**: Authenticates users at Google's edge via Direct Cloud Run IAP (no External Load Balancer required) and dynamically filters dashboard data to the exact Organization, Folder, or Project scopes where the logged-in user holds `roles/cloudquotas.viewer` (or `cloudquotas.quotaInfos.list`).
+* **Selective, High-Signal Per-Quota Alerting (No Blanket Alert Fatigue)**:
+  * **Opt-In 1-Click Cloud Monitoring Alert Creation & GA CLI Fallback**: Because many quotas are intentionally capped by design (and some do not allow Quota Increase Requests), blanket alerting on every quota creates high noise-to-signal fatigue. Instead, every quota across the Risk table, 7d Movers, and Alerts Bell provides an **Alert** action opening the detail drawer with threshold presets (`50%`, `70%`, `80%`, `90%`, `95%`), Unlimited / Fixed Limit / Quota Adjuster guardrails, a server-generated PromQL condition, and a ready-to-run GA `gcloud monitoring policies create` CLI command. Deployments stay strictly read-only by default (`enable_alert_creation = false`); opting in (`enable_alert_creation = true`) enables 1-click create-only Cloud Monitoring alert policy creation (with existing Notification Channel picker, duplicate-policy guard, stale-limit drift detection, and lazy Alerts Bell coverage badges) gated per project on the signed-in caller holding `monitoring.alertPolicies.create`.
+  * **In-Browser Alert Bell & Desktop Push Notifications**: Alerts badge (`>= 80%`) in the top Console header with native Web Push notifications, reliable drill-down across 500+ projects via `GET /api/quota`, and lazy `"Alerted"` coverage badges when alert creation is enabled.
+  * **Structured Collector Summary & Optional Webhook**: Emits a structured `QMS_QUOTA_THRESHOLD_SUMMARY` JSON event to Cloud Logging after each run and supports an optional Slack or Google Chat incoming webhook (`QMS_ALERT_WEBHOOK_URL`).
+
+---
 
 ## 2. Architecture
 
-![architecture](img/quota-monitoring-alerting-architecture.png)
+![QMS v6 Architecture](img/qms-v6-architecture.jpg)
 
-The architecture is built using Google Cloud managed services - Cloud
-Functions, Pub/Sub, Dataflow and BigQuery.
+One container image (`Dockerfile`) powers two serverless Cloud Run workloads in a single host project:
 
-*   The solution is architected to scale using Pub/Sub.
-*   Cloud Scheduler is used to trigger Cloud Functions. This is also an user
-    interface to configure frequency, parent nodes, alert threshold and email Ids.
-    Parent node could be an organization Id, folder id, list of organization Ids
-    or list of folder Ids.
-*   Cloud Functions are used to scan quotas across projects for the configured
-    parent node.
-*   BigQuery is used to store data.
-*   Alert threshold will be applicable across all metrics.
-*   Alerts can be received by Email, Mobile App, PagerDuty, SMS, Slack,
-    Webhooks and Pub/Sub. Cloud Monitoring custom log metric has been leveraged to
-    create Alerts.
-*   Easy to get started and deploy with Looker Studio Dashboard. In addition to
-    Looker Studio, other visualization tools can be configured.
-*   The Looker Studio report can be scheduled to be emailed to appropriate team
-    for weekly/daily reporting.
+1. **`qms-collector` (Cloud Run Job)**: Triggered daily by **Cloud Scheduler** (`qms-daily-collect`). Walks active projects across the organization (`HierarchySource`), queries Cloud Monitoring PromQL (`MonitoringSource`) concurrently across a bounded worker pool (`QMS_COLLECTOR_WORKERS=8`), fetches authoritative quota definitions and Quota Adjuster settings from the Cloud Quotas API (`CloudQuotasSource`) using a thread-safe token-bucket rate limiter (`14 RPS` / `840 RPM`, staying safely below the host project's `1,200 RPM` `ReadRequestsPerMinute` quota with exponential backoff on `HTTP 429`/`5xx`), normalizes daily peaks, and loads rows into BigQuery (`BigQuerySink`) via free batch load jobs.
+2. **`qms-dashboard` (Cloud Run Service)**: Read-only by default FastAPI service (`min_instance_count = 0`, `512 MiB` RAM) behind **Direct Cloud Run IAP**, with opt-in create-only Cloud Monitoring alert policy creation (`enable_alert_creation = true` / `QMS_ALERT_CREATION_ENABLED=true`):
+   * **Partition-Pruned Precomputed Views**: All six BigQuery views (`quota_latest`, `quota_peaks`, `quota_risk`, `quota_movers`, `quota_hierarchy`, `quota_quality`) enforce `usage_date_utc` partition pruning (`30–35` days) so refreshes scan only active partitions rather than the full 400-day retention window.
+   * **Uncapped Facet Catalog + Bounded Memory (`QMS_RISK_CACHE_LIMIT=15000`)**: Populates the **Project**, **Service**, and **Quota Metric** searchable dropdowns from a complete `(project_id, service, quota_metric)` facet index across all 100–500+ projects while capping DOM rendering at 500 rows and dynamically fetching filtered slices via `GET /api/risk`.
+   * **Single-RPC Org IAM Fast Path + Bounded SWR Cache**: Evaluates per-user access in a single `organizations/{org_id}:analyzeIamPolicy` (`expandGroups=true`, without unbounded non-CRM `expandResources=true`) call when Cloud Asset Inventory is available (supplemented by TTL-cached Folder-only `searchAllResources` when ancestor-folder grants span nested subfolders), falling back to bounded concurrent Cloud Resource Manager `getIamPolicy` and IAM v1 custom-role checks when CAI fails, times out, returns incomplete, or lags behind fresh grants, backed by bounded Stale-While-Revalidate (SWR) caching (`QMS_AUTHZ_MAX_STALE_TTL`) that never caches transient failures.
 
-## 3. Configuring Quota Monitoring and Alerting
+### 2.1 Handling Compute Engine CPU/GPU Family Quotas & Cloud Storage Egress Quotas
 
-![configuration](img/quota-monitoring-config-flow.png)
+Compute Engine CPU/GPU family quotas and Cloud Storage egress bandwidth quotas are the most frequently monitored capacity limits in production, and both suffered from architectural blind spots in legacy QMS versions (v5 and earlier):
 
-1.  Upload csv file with columns: project_id,email_id,app_code,dashboard_url
-2.  For applications with more than 1 projects the project_id column can take
-a string with more than project. Reference: [CSV file](./QMS_app_alerting.csv)
-3.  \*Note 1 project will only have 1 app-code, but app-code can have more
-    than 1 project.
+1. **Why Legacy QMS Missed or Miscalculated Compute Engine `CPUs per VM Family` & `GPUs per GPU Family`:**
+   * **Generation 1 Family Quotas (`n2_cpus`, `c2_cpus`, `a2_cpus`, `nvidia_l4_gpus`, `nvidia_a100_80gb_gpus`, `gpus_all_regions`):** Emitted as distinct `quota_metric` values on `serviceruntime.googleapis.com/quota/allocation/usage` (`monitored_resource="consumer_quota"`). In legacy v5, a shared mutable accumulator in `ScanProjectQuotasHelper.java` leaked running maximums across metrics in the same project, and MQL `join` queries failed whenever sparse `serviceruntime.googleapis.com/quota/limit` time series were absent.
+   * **Generation 2 Custom-Dimension Family Quotas (`cpus_per_vm_family`, `gpus_per_gpu_family`, `local_ssd_total_storage_per_vm_family`, `tpus_per_tpu_family`):** Newer Compute Engine machine and accelerator families (`C4`, `N4`, `C3D`, `Z3`, `NVIDIA_H100`, `NVIDIA_H200`, `NVIDIA_B200`, etc.) are **not** emitted on `serviceruntime.googleapis.com/quota/allocation/usage` (`consumer_quota`). Instead, Compute Engine emits them on service-specific metrics (`compute.googleapis.com/quota/<suffix>/{usage,limit}`) under **`monitored_resource="compute.googleapis.com/Location"`** with custom dimension labels (`vm_family`, `gpu_family`, `tpu_family`), and returns multi-dimensional limit overrides inside a single `QuotaInfo.dimensionsInfos` list (`dimensions: ["region", "vm_family"]`). Because v5 only queried `consumer_quota` and did not parse custom-dimension `dimensionsInfos`, Generation 2 CPU and GPU family quotas never surfaced.
+   * **How QMS v6 Fixes It:**
+     * Queries both `serviceruntime.googleapis.com/quota/allocation/usage` (`monitored_resource="consumer_quota"`) and the four `compute.googleapis.com/quota/<suffix>/usage` metrics (`monitored_resource="compute.googleapis.com/Location"`), normalizing each active family into a dedicated metric key (`compute.googleapis.com/cpus_per_vm_family/C4`, `compute.googleapis.com/gpus_per_gpu_family/NVIDIA_H100`, etc.).
+     * Expands multi-dimensional `QuotaInfo.dimensionsInfos` from the **Cloud Quotas API** into per-family `QuotaDefinition` entries using deterministic 4-tier specificity precedence: `(location + family)` > `(family default)` > `(location default)` > `(global empty-dimensions default)`.
+     * Generates ready-to-paste `monitored_resource="compute.googleapis.com/Location"` PromQL alert expressions (including the exact `vm_family`, `gpu_family`, or `tpu_family` selector) in the dashboard detail drawer.
 
-    e.g. If you have two rows in the csv file:
+2. **Why Legacy QMS Inflated Cloud Storage Egress Bandwidth Quotas (`google_egress_bandwidth`, `internet_egress_bandwidth`):**
+   * Cloud Storage egress bandwidth quotas are **per-second rate quotas** (`refreshInterval: "second"`, `interval_seconds = 1`, measured in bytes/second), whereas Cloud Monitoring samples `serviceruntime.googleapis.com/quota/rate/net_usage` as a **60-second `DELTA`** (`[1m]`).
+   * Legacy v5 divided 60-second (or 24-hour) byte deltas directly by the 1-second bandwidth limit without interval normalization, inflating reported utilization by `60x` to `86,400x`.
+   * **How QMS v6 Fixes It:** Reads `QuotaInfo.refreshInterval` from the Cloud Quotas API and rescales the peak 1-minute delta onto the limit's 1-second enforcement window (`scale_usage_to_interval(..., measured_over_seconds=60, limit_interval_seconds=1)`)—and includes `/ 60` normalization in the 1-click Cloud Console PromQL alert generator—so egress bandwidth utilization is always compared in bytes/second against the bytes/second limit.
 
-    edge-retail-374401|pub-sub-example-394521, appcode1
+---
 
-    edge-retail-374401, appcode2
+## 3. Repository Layout
 
-    edge-retail-374401 will end up with appcode2.
-4.  Cloud scheduler will trigger configAppAlerts for each app code in csv:
-5.  Create custom log metric
-6.  Create notification channel
-7.  Create Alert using custom log metric & notification channel
-8.  Upload all data to big query
+```text
+collector/            # Python package for quota collection, normalization, and BigQuery views
+  sources/            #   monitoring.py (PromQL + retry), cloud_quotas.py (14 RPS limiter + retry), recommender.py, hierarchy.py
+  sinks/              #   bigquery.py (batch load jobs), views.py (6 partition-pruned SQL views)
+  alerts.py           #   Zero-config threshold evaluation, webhook digest, canonical PromQL & AlertPolicy v3 builder
+  model.py            #   Immutable domain types and comparability flags
+  normalise.py        #   Enforcement interval and unlimited-sentinel normalization
+  rollup.py           #   Daily peak/current rollup across UTC and US/Pacific boundaries
+  cli.py              #   Parallel CLI entry point: `collect` | `backfill` | `verify` | `views`
+dashboard/            # Self-hosted FastAPI + Jinja2 Cloud Console UI
+  app.py              #   Core HTTP routes, health checks, /api/risk, /api/alerts, and static assets
+  deps.py             #   Shared FastAPI dependencies (authn, CSRF, repo, config flags, quota serializers)
+  alert_routes.py     #   Alert Builder API router (/api/quota, /api/alerts/context, /api/alerts/coverage, POST /api/alerts/policies)
+  monitoring_alerts.py#   Cloud Monitoring v3 REST adapter (secret-redacted channels, fail-closed pagination, duplicate-guarded create)
+  gcp_http.py         #   Shared Google ADC AuthorizedSession factory for authz and Cloud Monitoring clients
+  csrf.py             #   Fail-closed browser CSRF validation for mutating IAP/dev requests
+  authz.py            #   IAP ES256 JWT verification, 1-RPC Org CAI fast path, per-project write authz, and bounded SWR cache
+  queries.py          #   Concurrent BigQuery view reader with uncapped facet index, find_quota, & bounded LRU SWR cache
+  static/             #   QMS logo, browser favicons, and modular Alert Builder JS/CSS (alerts.js, alerts.css)
+  templates/          #   base.html and index.html (Risk, Movers, Hierarchy, Quality, Drawer)
+terraform/            # Terraform >= 1.5 / google provider ~> 8.0
+  modules/qms/        #   Reusable QMS module (Cloud Run Job + Service, BigQuery, Scheduler, IAM)
+  example/            #   Example root module
+tests/                # Golden-file and unit test suite (pytest)
+```
+
+### Subdirectories & System Boundaries
+
+- **Collector**: [`./collector/README.md`](./collector/README.md) - Core Python collector package (`qms` CLI entry point: `collect`, `backfill`, `verify`, `views`), domain model (`model.py`), enforcement-interval and custom-dimension normalization (`normalise.py`), daily rollup engine (`rollup.py`), threshold alerting (`alerts.py`), BigQuery identifier validation (`bqnames.py`), GCP API source adapters ([`./collector/sources/README.md`](./collector/sources/README.md)), and BigQuery persistence and view DDL ([`./collector/sinks/README.md`](./collector/sinks/README.md)).
+- **Dashboard**: [`./dashboard/README.md`](./dashboard/README.md) - Self-hosted FastAPI web console and JSON API (`app.py`, `alert_routes.py`), Cloud Monitoring v3 REST adapter (`monitoring_alerts.py`), fail-closed browser CSRF guard (`csrf.py`), Cloud IAP and Google OIDC Bearer JWT verification plus per-project view and write GCP IAM authorization (`authz.py`), and BigQuery view reader with bounded LRU Stale-While-Revalidate (SWR) caching (`queries.py`).
+- **Scripts**: [`./scripts/README.md`](./scripts/README.md) - Operational helper script (`revoke-legacy-iam.sh`) that revokes four legacy project-level IAM bindings after Terraform least-privilege migration and verifies via `gcloud` that none survive.
+- **Security**: [`./security/README.md`](./security/README.md) - Security tooling and CodeMender deep-scan wrapper ([`./security/codemender/README.md`](./security/codemender/README.md)).
+- **Terraform**: [`./terraform/README.md`](./terraform/README.md) - Infrastructure-as-Code blueprint (`>= 1.5`, `hashicorp/google ~> 8.0`) rolling up the single-project root example ([`./terraform/example/README.md`](./terraform/example/README.md)) and reusable QMS module ([`./terraform/modules/README.md`](./terraform/modules/README.md) / [`./terraform/modules/qms/README.md`](./terraform/modules/qms/README.md)).
+- **Non-contract directories**: `tests/` (pytest unit and golden-file suite), `img/` (documentation diagrams and screenshots), `dashboard/static/` (logo, favicons, and `alerts.js`/`alerts.css`), and `dashboard/templates/` (`base.html`, `index.html` Jinja2 templates referenced by [`./dashboard/README.md`](./dashboard/README.md)).
+
+### Global Invariants
+
+- **Authoritative Limit & Interval Normalization**: Usage-to-limit joins pair Cloud Monitoring PromQL samples against Cloud Quotas `QuotaInfo.quotaId` (`limit_name`) via `collector/rollup.py` and `collector/normalise.py`; per-day rate quotas (`86400s`) use `US/Pacific` window boundaries, custom-dimension Compute Engine family quotas expand via 4-tier specificity (`empty < location < family < location+family`), and rows flagged with `{LIMIT_MISSING, LIMIT_NON_POSITIVE, LIMIT_UNLIMITED, LIMIT_SCOPE_NOT_COMPARABLE, UNKNOWN_INTERVAL, USAGE_WITHOUT_LIMIT}` return `ratio = None` and are excluded from analytical risk views.
+- **BigQuery Identifier Validation & Additive Schema Evolution**: All BigQuery project, dataset, table, and view identifiers are validated through `collector/bqnames.py` (`validate_project`, `validate_name`, `qualified`) before SQL interpolation, while all filter/date values are passed as typed BigQuery query parameters; `BigQuerySink.ensure_table()` evolves `quota_daily` additively only and relies on `delete_days()` before `write()` (`WRITE_APPEND`) for partition idempotency, while analytical views enforce 30–35 day `usage_date_utc` partition pruning over the 5-column grain `(project_id, service, quota_metric, limit_name, location)`.
+- **Strict Workload Isolation & Fail-Closed Authorization**: Terraform provisions four isolated service accounts (`qms-collector`, `qms-dashboard`, `qms-build`, `qms-scheduler`) with narrow additive `*_iam_member` grants, refuses `allUsers`/`allAuthenticatedUsers` on `dashboard_invokers`, and defaults `enable_alert_creation` to `false` (zero org-level write IAM bindings). The dashboard enforces cryptographic JWT authentication (`x-goog-iap-jwt-assertion` or Google OIDC Bearer token; local dev bypass allowed only when `QMS_AUTHZ_MODE == "dev"` and `K_SERVICE` is unset), fails closed on per-scope IAM lookup errors, restricts every data route to `allowed_projects`, and gates opt-in Cloud Monitoring alert creation (`POST /api/alerts/policies`) and Notification Channel listing (`GET /api/alerts/context`) on per-project `monitoring.alertPolicies.create` (`max_stale_ttl=0`) plus fail-closed browser CSRF checks (`X-QMS-Requested-With: fetch`).
+- **Two-Phase Bootstrap & Shared Container Image**: `qms-collector` and `qms-dashboard` run from the same container image (`Dockerfile`), which must exist in Artifact Registry prior to Cloud Run provisioning; BigQuery datasets are co-located in `var.region`, leave `default_partition_expiration_ms` unset (table-level 400-day retention is managed by the collector), and default `delete_dataset_contents_on_destroy` to `false`.
+- **Rate Limiting & Non-Poisoned Transient Caches**: Outbound Cloud Quotas (`QMS_CLOUD_QUOTAS_MAX_RPS`, default `14.0`) and Recommender (`QMS_RECOMMENDER_MAX_RPS`, default `14.0`) clients attach `x-goog-user-project`, enforce thread-safe monotonic RPS pacing with exponential backoff on `429`/`5xx`/`RESOURCE_EXHAUSTED`, and never cache transient errors. Dashboard authorization enforces bounded SWR staleness (`QMS_AUTHZ_MAX_STALE_TTL`) and epoch-guarded invalidation, never caching transient CAI/CRM/IAM or folder-ancestry failures.
+
+### Global Side Effects
+
+- **GCP Read/Write APIs (Collector & Dashboard)**: Collector reads Cloud Resource Manager v3 hierarchies, Cloud Monitoring PromQL endpoints, Cloud Quotas v1/v1beta definitions and adjuster settings, and Service Limit Recommender v1 insights; writes NDJSON batch load jobs, mutating DML `DELETE` statements, and view DDL replacements to BigQuery (`quota_daily` and 6 views); emits structured JSON logs to stdout and optionally sends HTTP POST alerts to `QMS_ALERT_WEBHOOK_URL`. Dashboard executes read-only BigQuery queries and outbound HTTPS calls to Google IAP/OAuth2 cert endpoints, Cloud Asset Inventory `analyzeIamPolicy` and Folder-only `searchAllResources`, CRM v3 `getIamPolicy`, and IAM v1 role lookups, while mutating bounded in-memory caches; when `QMS_ALERT_CREATION_ENABLED=true`, it also reads project Notification Channels and `managed_by=qms` Alert Policies via Cloud Monitoring v3 and creates single-quota Alert Policies via `POST /api/alerts/policies` with `QMS_ALERT_POLICY_CREATE_AUDIT` audit logs.
+- **Infrastructure & IAM Mutations (Terraform & Scripts)**: `terraform/modules/qms` enables 14 host-project GCP APIs, creates 4 service accounts, mutates IAM/IAP bindings across organization, project, dataset, GCS bucket, Artifact Registry, and Cloud Run scopes, and provisions BigQuery, GCS, Artifact Registry, Cloud Run v2, and Cloud Scheduler resources. `scripts/revoke-legacy-iam.sh` mutates remote project IAM policy via `gcloud projects remove-iam-policy-binding`.
+- **Security Scanning & Client Browser Resources**: `security/codemender/scan.sh` downloads the `cm` CLI if absent, overwrites `${HOME}/.codemender/config.yaml`, executes `cm find -y` PoC generation inside a sandbox (incurring Vertex AI billing), and writes SARIF 2.1.0 JSON output. Rendered dashboard HTML (`dashboard/templates/base.html`) instructs browsers to fetch Google Fonts and Chart.js 4.4.1 from `cdn.jsdelivr.net`.
+
+### System Verification
+
+- Run: `pytest` (or `uv run pytest` alongside `uv run ruff format --check .` and `uv run ruff check .`)
+
+---
 
 ## 4. Deployment Guide
 
-### Content
-
-<!-- markdownlint-disable -->
-- [Quota Monitoring and Alerting](#quota-monitoring-and-alerting)
-  - [1. Summary](#1-summary)
-    - [1.1 Four Initial Features](#11-four-initial-features)
-  - [2. Architecture](#2-architecture)
-  - [3. Deployment Guide](#3-deployment-guide)
-    - [Content](#content)
-    - [3.1 Prerequisites](#31-prerequisites)
-    - [3.2 Initial Setup](#32-initial-setup)
-    - [3.3 Create Service Account](#33-create-service-account)
-    - [3.4 Grant Roles to Service Account](#34-grant-roles-to-service-account)
-      - [3.4.1 Grant Roles in the Host Project](#341-grant-roles-in-the-host-project)
-      - [3.4.2 Grant Roles in the Target Folder](#342-grant-roles-in-the-target-folder)
-      - [3.4.3 Grant Roles in the Target Organization](#343-grant-roles-in-the-target-organization)
-    - [3.5 Download the Source Code](#35-download-the-source-code)
-    - [3.6 Download Service Account Key File](#36-download-service-account-key-file)
-    - [3.7 Configure Terraform](#37-configure-terraform)
-    - [3.8 Run Terraform](#38-run-terraform)
-    - [3.9 Testing](#39-testing)
-    - [3.10 Looker Studio Dashboard setup](#310-looker-studio-dashboard-setup)
-    - [3.11 Scheduled Reporting](#311-scheduled-reporting)
-    - [3.11 Alerting](#311-alerting)
-      - [3.11.1 Slack Configuration](#3111-slack-configuration)
-        - [3.11.1.1 Create Notification Channel](#31111-create-notification-channel)
-        - [3.11.1.2 Configuring Alerting Policy](#31112-configuring-alerting-policy)
-  - [4. Release Note](#4-release-note)
-    - [v4.0.0: Quota Monitoring across GCP services](#v400-quota-monitoring-across-gcp-services)
-      - [New](#new)
-      - [Known Limitations](#known-limitations)
-    - [v4.4.0](#v440)
-      - [New in v4.4.0](#new-in-v440)
-  - [5. What is Next](#5-what-is-next)
-  - [6. Getting Support](#6-getting-support)
-  - [7. Contributing](#7-contributing)
-<!-- markdownlint-restore -->
-
-### 4.1 Prerequisites
-
-1.  Host Project - A project where the BigQuery instance, Cloud Function and
-    Cloud Scheduler will be deployed. For example Project A.
-2.  Target Node - The Organization or folder or project which will be scanned
-    for Quota Metrics. For example Org A and Folder A.
-3.  Project Owner role on host Project A. IAM Admin role in target Org A and
-    target Folder A.
-4.  Google Cloud SDK is installed. Detailed instructions to install the SDK
-    [here](https://cloud.google.com/sdk/docs/install#mac). See the Getting Started
-    page for an introduction to using gcloud and terraform.
-5.  Terraform version >= 0.14.6 installed. Instructions to install terraform here
-    *   Verify terraform version after installing.
-
-    ```sh
-    terraform -version
-    ```
-
-    The output should look like:
-
-    ```sh
-    Terraform v0.14.6
-    + provider registry.terraform.io/hashicorp/google v3.57.0
-    ```
-
-    *Note - Minimum required version v0.14.6. Lower terraform versions may not work.*
-
-### 4.2 Initial Setup
-
-1.  In local workstation create a new directory to run terraform and store
-    credential file
-
-    ```sh
-    mkdir <directory name like quota-monitoring-dashboard>
-    cd <directory name>
-    ```
-
-2.  Set default project in config to host project A
-
-    ```sh
-    gcloud config set project <HOST_PROJECT_ID>
-    ```
-
-    The output should look like:
-
-    ```sh
-    Updated property [core/project].
-    ```
-
-3.  Ensure that the latest version of all installed components is installed on
-    the local workstation.
-
-    ```sh
-    gcloud components update
-    ```
-
-4.  Cloud Scheduler depends on the App Engine application. Create an App Engine
-    application in the host project. Replace the region. List of regions where
-    App Engine is available can be found
-    [here](https://cloud.google.com/about/locations#region).
-
-    ```sh
-    gcloud app create --region=<region>
-    ```
+This guide walks you through deploying QMS v6 from start to finish using standard terminal commands—no prior Google Cloud experience, local Docker daemon, or AI coding assistant is required.
+
+For a deeper architectural breakdown of the Terraform resources and least-privilege IAM bindings, see [`terraform/README.md`](terraform/README.md).
+
+---
+
+### 4.1 Before You Begin (Key Google Cloud Concepts & Prerequisites)
+
+If you are migrating from AWS, Azure, or on-premises infrastructure, QMS uses two core Google Cloud hierarchy concepts:
+
+1. **Google Cloud Organization (`ORG_ID`)** *(similar to an AWS Organizations Root or Azure Tenant)*:
+   The top-level root node of your company's Google Cloud resources. It is identified by a **numeric ID** (for example, `123456789012`), not your domain name. QMS scans quota usage across all active projects inside this Organization.
+2. **Host Project (`PROJECT_ID`)** *(similar to a dedicated AWS Account or Azure Subscription)*:
+   A single Google Cloud project (with billing enabled) where QMS deploys its own components: the BigQuery dataset (`quota_monitoring`), the Artifact Registry container repository (`qms`), the daily collector (`qms-collector` Cloud Run Job), the web UI (`qms-dashboard` Cloud Run Service), and the daily cron trigger (`qms-daily-collect` Cloud Scheduler job). Every project has a globally unique **Project ID** slug (for example, `my-company-qms-host`).
+
+#### Where to Run These Commands
+
+* **Option A — Google Cloud Shell (Recommended for first-time GCP users):**
+  Open the [Google Cloud Console](https://console.cloud.google.com/) in your browser and click the **Activate Cloud Shell (`>_`)** icon in the top-right navigation bar. Cloud Shell is a free browser-based terminal that comes **pre-installed with `git`, `gcloud`, and `terraform`**—nothing needs to be installed on your computer.
+* **Option B — Your Local Workstation:**
+  If you prefer running from your own machine, install:
+  * [Google Cloud CLI (`gcloud`)](https://cloud.google.com/sdk/docs/install)
+  * [Terraform (`>= 1.5`)](https://developer.hashicorp.com/terraform/install)
+  * `git`
+
+#### Required Permissions to Deploy
+
+The Google account you sign in with needs permissions on both the **Host Project** (to create the infrastructure) and the **Organization** (to grant read-only quota/monitoring viewer roles to the QMS service accounts):
+
+* **On the Host Project (`PROJECT_ID`):** `Project Owner` (`roles/owner`), **or** `Editor` (`roles/editor`) + `Project IAM Admin` (`roles/resourcemanager.projectIamAdmin`) + `Cloud Run Admin` (`roles/run.admin`) + `Service Account Admin` (`roles/iam.serviceAccountAdmin`).
+* **On the Organization (`ORG_ID`):**
+  * `Organization IAM Admin` (`roles/resourcemanager.organizationAdmin`) — allows Terraform to bind read-only viewer roles (`roles/monitoring.viewer`, `roles/cloudquotas.viewer`, `roles/recommender.serviceLimitViewer`, `roles/browser`, `roles/cloudasset.viewer`, `roles/iam.securityReviewer`) to the QMS service accounts.
+  * `Cloud Quotas Viewer` (`roles/cloudquotas.viewer`) — allows your own user account to view organization-wide quotas once you open the dashboard.
+
+<details>
+<summary><strong>Need an administrator to grant you these roles first? (Click to expand commands)</strong></summary>
+
+Ask an existing Organization Administrator to run the following commands, replacing the email, project ID, and organization ID with yours:
+
+```bash
+# Grant Project Owner on the Host Project
+gcloud projects add-iam-policy-binding YOUR_HOST_PROJECT_ID \
+  --member="user:YOUR_EMAIL@example.com" \
+  --role="roles/owner"
+
+# Grant Organization IAM Admin and Cloud Quotas Viewer at the Organization level
+gcloud organizations add-iam-policy-binding YOUR_ORG_ID \
+  --member="user:YOUR_EMAIL@example.com" \
+  --role="roles/resourcemanager.organizationAdmin"
+
+gcloud organizations add-iam-policy-binding YOUR_ORG_ID \
+  --member="user:YOUR_EMAIL@example.com" \
+  --role="roles/cloudquotas.viewer"
+```
+</details>
+
+#### Required Google Cloud APIs (Host Project vs. Monitored Projects)
+
+QMS interacts with two sets of projects: the single **Host Project (`PROJECT_ID`)** where QMS runs, and the **Monitored Projects** across your Organization whose quotas are queried.
+
+##### 1. APIs in the Host Project (`PROJECT_ID`) — *Automatically Enabled by Terraform in Step 4*
+
+Terraform (`module.qms.google_project_service.this`) automatically enables the 14 required APIs on your Host Project during Step 4:
+
+| Service API | Service Name | Purpose in Host Project |
+| --- | --- | --- |
+| **Cloud Quotas API** | `cloudquotas.googleapis.com` | Queries authoritative `QuotaInfo` limits, dimensions, enforcement intervals, and `QuotaAdjusterSettings` across all projects (using the Host Project via `x-goog-user-project`) |
+| **Recommender API** | `recommender.googleapis.com` | Queries Active Assist Service Limit (Quota) Recommender (`google.resourcemanager.serviceLimit.Recommender`) insights across projects (using the Host Project via `x-goog-user-project`) |
+| **Cloud Monitoring API** | `monitoring.googleapis.com` | Queries PromQL quota usage time series (`serviceruntime.googleapis.com/quota/*`) |
+| **Cloud Run Admin API** | `run.googleapis.com` | Hosts the `qms-collector` Cloud Run Job and `qms-dashboard` Cloud Run Service |
+| **BigQuery API** | `bigquery.googleapis.com` | Stores the `quota_monitoring` dataset, `quota_daily` table, and 6 analytical views |
+| **Cloud Build API** | `cloudbuild.googleapis.com` | Builds the container image remotely in Step 5 |
+| **Artifact Registry API** | `artifactregistry.googleapis.com` | Stores the QMS Docker container image (`qms` repository) |
+| **Cloud Scheduler API** | `cloudscheduler.googleapis.com` | Triggers the daily `qms-daily-collect` cron schedule |
+| **Cloud Identity-Aware Proxy API** | `iap.googleapis.com` | Secures `qms-dashboard` with Direct Cloud Run IAP authentication |
+| **Cloud Resource Manager API** | `cloudresourcemanager.googleapis.com` | Discovers Organization, Folder, and Project hierarchy and evaluates fallback IAM policies |
+| **Cloud Asset API** | `cloudasset.googleapis.com` | Performs organization-wide IAM policy evaluation (`analyzeIamPolicy`) and Folder-only hierarchy lookups (`searchAllResources`) for dashboard users |
+| **Identity and Access Management API** | `iam.googleapis.com` | Creates and manages the 4 dedicated least-privilege QMS service accounts, and resolves custom IAM role permissions (`GET /v1/{role_name}`) during dashboard CRM fallback |
+| **Cloud Storage API** | `storage.googleapis.com` | Stages source archives in `${PROJECT_ID}-qms-build-source` for Cloud Build |
+| **Cloud Logging API** | `logging.googleapis.com` | Stores Cloud Build logs, collector execution logs, and `QMS_QUOTA_THRESHOLD_SUMMARY` events |
+
+<details>
+<summary><strong>Want to enable the Host Project APIs manually via <code>gcloud</code>? (Click to expand)</strong></summary>
+
+```bash
+gcloud services enable \
+  artifactregistry.googleapis.com \
+  bigquery.googleapis.com \
+  cloudasset.googleapis.com \
+  cloudbuild.googleapis.com \
+  cloudquotas.googleapis.com \
+  cloudresourcemanager.googleapis.com \
+  cloudscheduler.googleapis.com \
+  iam.googleapis.com \
+  iap.googleapis.com \
+  logging.googleapis.com \
+  monitoring.googleapis.com \
+  recommender.googleapis.com \
+  run.googleapis.com \
+  storage.googleapis.com \
+  --project="$PROJECT_ID"
+```
+</details>
 
-    Note: Cloud Scheduler (below) needs to be in the same region as App Engine.
-    Use the same region in terraform as mentioned here.
+##### 2. APIs in the Monitored Projects (Projects Whose Quotas Are Queried)
 
-    The output should look like:
+You do **not** need to deploy any infrastructure or enable all 14 APIs inside the target projects being monitored across your Organization:
 
-    ```sh
-    You are creating an app for project [quota-monitoring-project-3].
-    WARNING: Creating an App Engine application for a project is irreversible and the region
-    cannot be changed. More information about regions is at
-    <https://cloud.google.com/appengine/docs/locations>.
+| Service API | Service Name | Required in Each Monitored Project? | Why |
+| --- | --- | --- | --- |
+| **Cloud Monitoring API** | `monitoring.googleapis.com` | **Yes** *(enabled by default on Google Cloud projects)* | Cloud Monitoring PromQL (`projects/{project}/location/global/prometheus/api/v1/query_range`) queries each monitored project's metrics endpoint directly for `serviceruntime.googleapis.com/quota/*` usage time series. If disabled on a project, enable it with `gcloud services enable monitoring.googleapis.com --project=TARGET_PROJECT_ID`. |
+| **Cloud Quotas API** | `cloudquotas.googleapis.com` | **No** *(only required on the Host Project)* | `qms-collector` attaches `x-goog-user-project: <HOST_PROJECT_ID>` to every Cloud Quotas API call, routing API enablement checks and `ReadRequestsPerMinute` quota accounting through the **Host Project** so you do not have to enable `cloudquotas.googleapis.com` across hundreds of existing projects. |
+| **Recommender API** | `recommender.googleapis.com` | **No** *(only required on the Host Project)* | `qms-collector` attaches `x-goog-user-project: <HOST_PROJECT_ID>` to every Service Limit Recommender API call, routing API enablement and quota accounting through the **Host Project**. |
 
-    Creating App Engine application in project [quota-monitoring-project-1] and region [us-east1]....done.
+---
 
-    Success! The app is now created. Please use `gcloud app deploy` to deploy your first app.
-    ```
+### 4.2 Step-by-Step Deployment
 
-### 4.3 Create Service Account
+#### Step 1: Authenticate with Google Cloud
 
-1.  In local workstation, setup environment variables. Replace the name of the
-    Service Account in the commands below
+Run the following commands to sign in with your Google Cloud account and provide credentials for Terraform:
 
-    ```sh
-    export DEFAULT_PROJECT_ID=$(gcloud config get-value core/project 2> /dev/null)
-    export SERVICE_ACCOUNT_ID="sa-"$DEFAULT_PROJECT_ID
-    export DISPLAY_NAME="sa-"$DEFAULT_PROJECT_ID
-    ```
+```bash
+# 1. Sign in to the gcloud CLI (in Cloud Shell, this just confirms your active session)
+gcloud auth login
 
-2.  Verify host project Id.
-
-    ```sh
-    echo $DEFAULT_PROJECT_ID
-    ```
-
-3.  Create Service Account
-
-    ```sh
-    gcloud iam service-accounts create $SERVICE_ACCOUNT_ID --description="Service Account to scan quota usage" --display-name=$DISPLAY_NAME
-    ```
-
-    The output should look like:
-
-    ```sh
-    Created service account [sa-quota-monitoring-project-1].
-    ```
-
-### 4.4 Grant Roles to Service Account
-
-#### 4.4.1 Grant Roles in the Host Project
-
-The following roles need to be added to the Service Account in the host
-project i.e. Project A:
-
-*   BigQuery
-    *   BigQuery Data Editor
-    *   BigQuery Job User
-*   Cloud Functions
-    *   Cloud Functions Admin
-*   Cloud Scheduler
-    *   Cloud Scheduler Admin
-*   Pub/Sub
-    *   Pub/Sub Admin
-*   Run Terraform
-    *   Service Account User
-    *   Enable APIs
-    *   Service Usage Admin
-*   Storage Bucket
-    *   Storage Admin
-*   Scan Quotas
-    *   Cloud Asset Viewer
-    *   Compute Network Viewer
-    *   Compute Viewer
-*   Monitoring
-    *   Notification Channel Editor
-    *   Alert Policy Editor
-    *   Viewer
-    *   Metric Writer
-*   Logs
-    *   Logs Configuration Writer
-    *   Log Writer
-*   IAM
-    *   Security Admin
-
-1.  Run following commands to assign the roles:
-
-    ```sh
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/bigquery.dataEditor" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/bigquery.jobUser" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/cloudfunctions.admin" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/cloudscheduler.admin" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/pubsub.admin" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/iam.serviceAccountUser" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/storage.admin" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/serviceusage.serviceUsageAdmin" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/cloudasset.viewer" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/compute.networkViewer" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/compute.viewer" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/monitoring.notificationChannelEditor" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/monitoring.alertPolicyEditor" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/logging.configWriter" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/logging.logWriter" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/monitoring.viewer" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/monitoring.metricWriter" --condition=None
-
-    gcloud projects add-iam-policy-binding $DEFAULT_PROJECT_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/iam.securityAdmin" --condition=None
-    ```
-
-#### 4.4.2 Grant Roles in the Target Folder
-
-SKIP THIS STEP IF THE FOLDER IS NOT THE TARGET TO SCAN QUOTA
-
-If you want to scan projects in the folder, add following roles to the Service
-Account created in the previous step at the target folder A:
-
-*   Cloud Asset Viewer
-*   Compute Network Viewer
-*   Compute Viewer
-*   Folder Viewer
-*   Monitoring Viewer
-
-1.  Set target folder id
-
-    ```sh
-    export TARGET_FOLDER_ID=<target folder id like 38659473572>
-    ```
-
-2.  Run the following commands add to the roles to the service account
-
-    ```sh
-    gcloud alpha resource-manager folders add-iam-policy-binding  $TARGET_FOLDER_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/cloudasset.viewer"
-
-    gcloud alpha resource-manager folders add-iam-policy-binding  $TARGET_FOLDER_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/compute.networkViewer"
-
-    gcloud alpha resource-manager folders add-iam-policy-binding  $TARGET_FOLDER_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/compute.viewer"
-
-    gcloud alpha resource-manager folders add-iam-policy-binding  $TARGET_FOLDER_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/resourcemanager.folderViewer"
-
-    gcloud alpha resource-manager folders add-iam-policy-binding  $TARGET_FOLDER_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/monitoring.viewer"
-    ```
-
-    Note: If this fails, run the commands again
-
-#### 4.4.3 Grant Roles in the Target Organization
-
-SKIP THIS STEP IF THE ORGANIZATION IS NOT THE TARGET
-
-If you want to scan projects in the org, add following roles to the Service
-Account created in the previous step at the Org A:
-
-*   Cloud Asset Viewer
-*   Compute Network Viewer
-*   Compute Viewer
-*   Org Viewer
-*   Folder Viewer
-*   Monitoring Viewer
-
-![org-service-acccount-roles](img/service_account_roles.png)
-
-1.  Set target organization id
-
-    ```sh
-    export TARGET_ORG_ID=<target org id ex. 38659473572>
-    ```
-
-2.  Run the following commands to add to the roles to the service account
-
-    ```sh
-    gcloud organizations add-iam-policy-binding  $TARGET_ORG_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com" --role="roles/cloudasset.viewer" --condition=None
-
-    gcloud organizations add-iam-policy-binding  $TARGET_ORG_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com"  --role="roles/compute.networkViewer" --condition=None
-
-    gcloud organizations add-iam-policy-binding  $TARGET_ORG_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com"  --role="roles/compute.viewer" --condition=None
-
-    gcloud organizations add-iam-policy-binding  $TARGET_ORG_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com"  --role="roles/resourcemanager.folderViewer" --condition=None
-
-    gcloud organizations add-iam-policy-binding  $TARGET_ORG_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com"  --role="roles/resourcemanager.organizationViewer" --condition=None
-
-    gcloud organizations add-iam-policy-binding  $TARGET_ORG_ID --member="serviceAccount:$SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com"  --role="roles/monitoring.viewer" --condition=None
-    ```
-
-### 4.5 Download the Source Code
-
-1.  Clone the Quota Management Solution repo
-
-    ```sh
-    git clone https://github.com/google/quota-monitoring-solution.git quota-monitorings-solution
-    ```
-
-2.  Change directories into the Terraform example
-
-    ```sh
-    cd ./quota-monitorings-solution/terraform/example
-    ```
-
-### 4.6 Set OAuth Token Using Service Account Impersonization
-
-Impersonate your host project service account and set environment variable
-using temporary token to authenticate terraform. You will need to make
-sure your user has the
-[Service Account Token Creator role](https://cloud.google.com/iam/docs/service-account-permissions#token-creator-role)
-to create short-lived credentials.
-
-```sh
-gcloud config set auth/impersonate_service_account \
-    $SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com
-
-export GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token)
+# 2. Sign in for Terraform (Application Default Credentials)
+gcloud auth application-default login
 ```
 
-*   **TIP**: If you get an error saying *unable to impersonate*, you will
-need to unset the impersonation. Have the role added similar to below, then
-try again.
+*(Each command opens a browser link or prompt—sign in with your Google Cloud email and approve access.)*
 
-    ```sh
-    # unset impersonation
-    gcloud config unset auth/impersonate_service_account
+---
 
-    # set your current authenticated user as var
-    PROJECT_USER=$(gcloud config get-value core/account)
+#### Step 2: Look Up Your IDs & Set Environment Variables
 
-    # grant IAM role serviceAccountTokenCreator
-    gcloud iam service-accounts add-iam-policy-binding $SERVICE_ACCOUNT_ID@$DEFAULT_PROJECT_ID.iam.gserviceaccount.com \
-        --member user:$PROJECT_USER \
-        --role roles/iam.serviceAccountTokenCreator \
-        --condition=None
-    ```
+If you do not already know your numeric **Organization ID** or **Host Project ID**, list them with:
 
-### 4.7 Configure Terraform
+```bash
+# List your Organization(s) — copy the numeric value in the ID column
+gcloud organizations list
 
-1.  Verify that you have these 3 files in your local directory:
-    *   main.tf
-    *   variables.tf
-    *   terraform.tfvars
+# List your Projects — copy the slug in the PROJECT_ID column for your host project
+gcloud projects list
+```
 
-2.  Open [terraform.tfvars](terraform/example/terraform.tfvars) file in your
-    favourite editor and change values for the variables.
+Now set the four variables below in your terminal. **Every command in Steps 3–7 uses these variables automatically**, so you only need to fill them in once right here:
 
-    ```sh
-    vi terraform.tfvars
-    ```
+```bash
+export PROJECT_ID="your-host-project-id"          # e.g., my-qms-host-project
+export ORG_ID="123456789012"                      # Numeric ID from `gcloud organizations list`
+export REGION="asia-south1"                       # e.g., us-central1, europe-west1, asia-south1
+export ADMIN_EMAIL="you@example.com"              # Your Google Cloud sign-in email
 
-3.  For `region`, use the same region as used for App Engine in earlier steps.
+# Set your active gcloud project
+gcloud config set project "$PROJECT_ID"
+```
 
-    The variables `source_code_base_url`, `qms_version`, `source_code_zip`
-    and `source_code_notification_zip` on the QMS module are used to download
-    the source for the QMS Cloud Functions from the latest GitHub [release](https://github.com/google/quota-monitoring-solution/releases).
+---
 
-    To deploy the latest unreleased code from a local clone of the QMS
-    repository, set `qms_version` to `main`
+#### Step 3: Clone the Repository & Create `terraform.tfvars`
 
-### 4.8 Run Terraform
+Clone the repository and generate your `terraform/example/terraform.tfvars` configuration file from the variables you exported in Step 2:
 
-1.  Run terraform commands
-    *   `terraform init`
-    *   `terraform plan`
-    *   `terraform apply`
-        *   On Prompt Enter a value: `yes`
+```bash
+git clone https://github.com/google/quota-monitoring-solution.git
+cd quota-monitoring-solution
 
-2.  This will:
-    *   Enable required APIs
-    *   Create all resources and connect them.
+cat <<EOF > terraform/example/terraform.tfvars
+project_id      = "${PROJECT_ID}"
+organization_id = "${ORG_ID}"
+region          = "${REGION}"
 
-    Note: In case terraform fails, run terraform plan and terraform apply again
+image = "${REGION}-docker.pkg.dev/${PROJECT_ID}/qms/qms:v6"
 
-3.  Stop impersonating service account (when finished with terraform)
+# Users or Google Groups allowed to open the dashboard URL via Identity-Aware Proxy (IAP).
+# Use "user:email@domain.com" for individuals or "group:team@domain.com" for Google Groups.
+dashboard_invokers = [
+  "user:${ADMIN_EMAIL}",
+]
 
-    ```sh
-    gcloud config unset auth/impersonate_service_account
-    ```
+collection_schedule = "30 2 * * *"
+schedule_time_zone  = "Etc/UTC"
+EOF
+```
 
-### 4.9 Testing
+> **Tip:** Run `cat terraform/example/terraform.tfvars` to double-check that none of the values are blank before continuing.
 
-1.  Initiate first job run in Cloud Scheduler.
+---
 
-    **Console**
+#### Step 4: Bootstrap Build Infrastructure (Terraform Phase 1)
 
-    Click 'Run Now' on Cloud Job scheduler.
+Cloud Run requires the container image to exist in Artifact Registry before creating the job and dashboard service. In this step, Terraform enables the required Google Cloud APIs and creates the Artifact Registry repository, the Cloud Build source staging bucket, and the dedicated `qms-build` service account:
 
-    *Note: The status of the ‘Run Now’ button changes to ‘Running’ for a fraction
-    of seconds.*
+```bash
+terraform -chdir=terraform/example init
 
-    ![run-cloud-scheduler](img/run_cloud_scheduler.png)
+terraform -chdir=terraform/example apply \
+  -target=module.qms.google_project_service.this \
+  -target=module.qms.google_artifact_registry_repository.qms \
+  -target=module.qms.google_storage_bucket.build_source \
+  -target=module.qms.google_service_account.build \
+  -target=module.qms.google_artifact_registry_repository_iam_member.build_pushes \
+  -target=module.qms.google_storage_bucket_iam_member.build_reads_source \
+  -target=module.qms.google_project_iam_member.build_logs
+```
 
-    **Terminal**
+When Terraform prints `Do you want to perform these actions?`, type **`yes`** and press **Enter**.
 
-    ```sh
-    gcloud scheduler jobs run quota-monitoring-cron-job --location <region>
-    gcloud scheduler jobs run quota-monitoring-app-alert-config --location <region>
-    ```
+---
 
-2.  To verify that the program ran successfully, check the BigQuery Table. The
-    time to load data in BigQuery might take a few minutes. The execution time
-    depends on the number of projects to scan. A sample BigQuery table will look
-    like this:
-    ![test-bigquery-table](img/test_bigquery_table.png)
+#### Step 5: Build & Push the Container Image in Cloud Build
 
-### 4.10 Looker Studio Dashboard setup
+Next, submit the repository to **Google Cloud Build**, which builds the Docker image remotely in Google Cloud (no local Docker installation required) and pushes it to your Artifact Registry repository:
 
-1.  Go to the [Looker Studio dashboard template](https://lookerstudio.google.com/reporting/f5e179e9-29e1-46c2-a443-97f5e24edd64).
-    A Looker Studio dashboard will look like this:
-    ![ds-updated-quotas-dashboard](img/ds-updated-quotas-dashboard.png)
-2.  Make a copy of the template from the copy icon at the top bar (top - right
-    corner)
-    ![ds-dropdown-copy](img/ds-dropdown-copy.png)
-3.  Click on ‘Copy Report’ button **without changing datasource options**
-    ![ds-copy-report-fixed-new-data-source](img/ds-copy-report-fixed-new-data-source.png)
-4.  This will create a copy of the report and open in Edit mode. If not click on
-    ‘Edit’ button on top right corner in copied template:
-    ![ds-edit-mode-updated](img/ds-edit-mode-updated.png)
-5.  Select any one table like below ‘Disks Total GB - Quotas’ is selected. On the
-    right panel in ‘Data’ tab, click on icon ‘edit data source’
-    ![ds_edit_data_source](img/ds_edit_data_source.png)
-    It will open the data source details
-    ![ds_datasource_config_step_1]img/ds_datasource_config_step_1.png
-6.  Replace the BigQuery Project Id of your bq table, Dataset Id and Table Name to
-    match your deployment. If you assigned app codes add a list of  project ids in
-    where clause  from the csv file upload. Verify the query by running in BigQuery
-    Editor for accuracy & syntax:
+```bash
+gcloud builds submit \
+  --project="$PROJECT_ID" \
+  --region="$REGION" \
+  --config=cloudbuild.yaml \
+  --gcs-source-staging-dir="gs://${PROJECT_ID}-qms-build-source/source" \
+  --service-account="projects/${PROJECT_ID}/serviceAccounts/qms-build@${PROJECT_ID}.iam.gserviceaccount.com" \
+  .
+```
 
-    ```sql
-    #For org level dashboard use the following query
-    SELECT
-        project_id,
-        added_at,
-        region,
-        quota_metric,
-        CASE
-            WHEN CAST(quota_limit AS STRING) ='9223372036854775807' THEN 'unlimited'
-        ELSE
-            CAST(quota_limit AS STRING)
-        END AS str_quota_limit,
-        SUM(current_usage) AS current_usage,
-        ROUND((SAFE_DIVIDE(CAST(SUM(current_usage) AS BIGNUMERIC), CAST(quota_limit AS BIGNUMERIC))*100),2) AS current_consumption,
-        SUM(max_usage) AS max_usage,
-        ROUND((SAFE_DIVIDE(CAST(SUM(max_usage) AS BIGNUMERIC), CAST(quota_limit AS BIGNUMERIC))*100),2) AS max_consumption
-    FROM
-        (
-            SELECT
-                *,
-                RANK() OVER (PARTITION BY project_id, region, quota_metric ORDER BY added_at DESC) AS latest_row
-            FROM
-                `[YOUR_PROJECT_ID].quota_monitoring_dataset.quota_monitoring_table`
-        ) t
-    WHERE
-        latest_row=1
-        AND current_usage IS NOT NULL
-        AND quota_limit IS NOT NULL
-        AND current_usage != 0
-        AND quota_limit != 0
-        GROUP BY
-        project_id,
-        region,
-        quota_metric,
-        added_at,
-        quota_limit
-    
-    # For app level dashboard use the following query replace PROJECT_ID with project_ids from csv file upload
-    SELECT 
-        project_id,
-        added_at,
-        region,
-        quota_metric,
-        CASE
-            WHEN CAST(quota_limit AS STRING) ='9223372036854775807' THEN 'unlimited'
-        ELSE
-            CAST(quota_limit AS STRING)
-        END AS str_quota_limit,
-        SUM(current_usage) AS current_usage,
-        ROUND((SAFE_DIVIDE(CAST(SUM(current_usage) AS BIGNUMERIC), CAST(quota_limit AS BIGNUMERIC))*100),2) AS current_consumption,
-        SUM(max_usage) AS max_usage,
-        ROUND((SAFE_DIVIDE(CAST(SUM(max_usage) AS BIGNUMERIC), CAST(quota_limit AS BIGNUMERIC))*100),2) AS max_consumption
-    FROM
-        (
-            SELECT
-                *,
-                RANK() OVER (PARTITION BY project_id, region, quota_metric ORDER BY added_at DESC) AS latest_row
-            FROM
-                `[YOUR_PROJECT_ID].quota_monitoring_dataset.quota_monitoring_table`
-        ) t
-    WHERE
-        latest_row=1
-        AND current_usage IS NOT NULL
-        AND quota_limit IS NOT NULL
-        AND current_usage != 0
-        AND quota_limit != 0
-        AND project-id IN ([PROJECT_ID1], [PROJECT_ID2]..)
-        GROUP BY
-        project_id,
-        region,
-        quota_metric,
-        added_at,
-        quota_limit
-    ```
+Wait \~1–2 minutes for the build to finish with `STATUS: SUCCESS`.
 
-7.  After making sure that query is returning results, replace it in the Data
-    Studio, click on the ‘Reconnect’ button in the data source pane.
-    ![ds_data_source_config_step_3](img/ds_data_source_config_step_3.png)
-8.  In the next window, click on the ‘Done’ button.
-    ![ds_data_source_config_step_2](img/ds_data_source_config_step_2.png)
-9.  Once the data source is configured, click on the ‘View’ button on the top
-     right corner.
-     Note: make additional changes in the layout like which metrics to be displayed
-     on Dashboard, color shades for consumption column, number of rows for each
-     table etc in the ‘Edit’ mode.
-     ![ds-switch-to-view-mode](img/ds-switch-to-view-mode.png)
+---
 
-### 4.11 Scheduled Reporting
+#### Step 6: Deploy BigQuery, Cloud Run Workloads & Scheduler (Terraform Phase 2)
 
-Quota monitoring reports can be scheduled from the Looker Studio dashboard using
-‘Schedule email delivery’. The screenshot of the Looker Studio dashboard will be
-delivered as a pdf report to the configured email Ids.
+Now that the container image is in Artifact Registry, run a full `terraform apply` to provision the `quota_monitoring` BigQuery dataset, the `qms-collector` Cloud Run Job, the `qms-dashboard` Cloud Run Service (with Direct Cloud Run IAP enabled), and the `qms-daily-collect` Cloud Scheduler job:
 
-![ds-schedule-email-button](img/ds-schedule-email-button.png)
+```bash
+terraform -chdir=terraform/example apply
+```
 
-### 4.11 Alerting
+Type **`yes`** and press **Enter** when prompted. When complete, Terraform will print your live `dashboard_url`.
 
-The alerts about services nearing their quota limits can be configured to be
-sent via email as well as following external services:
+---
 
-*   Slack
-*   PagerDuty
-*   SMS
-*   Custom Webhooks
+#### Step 7: Create BigQuery Views & Run Your First Quota Collection
 
-#### 4.11.1 Slack Configuration
+Finally, trigger the `qms-collector` Cloud Run Job to create the 6 BigQuery views (`quota_latest`, `quota_peaks`, `quota_risk`, `quota_movers`, `quota_hierarchy`, `quota_quality`) and run your first quota collection sweep across your Organization (this runs entirely on Cloud Run—no local Python setup required):
 
-To configure notifications to be sent to a Slack channel, you must have the
-Monitoring Notification Channel Editor role on the host project.
+```bash
+# 1. Create the 6 partition-pruned BigQuery views
+gcloud run jobs execute qms-collector \
+  --project="$PROJECT_ID" \
+  --region="$REGION" \
+  --args="-m,collector.cli,views" \
+  --wait
 
-##### 4.11.1.1 Create Notification Channel
+# 2. Run an initial 30-day backfill + collection so 7d and 30d peaks are populated immediately
+gcloud run jobs execute qms-collector \
+  --project="$PROJECT_ID" \
+  --region="$REGION" \
+  --args="-m,collector.cli,--days,30,collect" \
+  --wait
+```
 
-1.  In the Cloud Console, use the project picker to select your Google Cloud
-    project, and then select Monitoring, or click the link here: Go to Monitoring
-2.  In the Monitoring navigation pane, click  Alerting.
-3.  Click Edit notification channels.
-4.  In the Slack section, click Add new. This brings you to the Slack sign-in
-    page:
-    *   Select your Slack workspace.
-    *   Click Allow to enable Google Cloud Monitoring access to your Slack
-        workspace. This action takes you back to the Monitoring configuration page
-        for your notification channel.
-    *   Enter the name of the Slack channel you want to use for notifications.
-    *   Enter a display name for the notification channel.
-5.  In your Slack workspace:
-    *   Invite the Monitoring app to the channel by sending the following
-        message in the channel:
-    *   /invite @Google Cloud Monitoring
-    *   Be sure you invite the Monitoring app to the channel you specified when
-        creating the notification channel in Monitoring.
+*(After this initial 30-day backfill, Cloud Scheduler will automatically run the default 7-day rolling collection every night at `02:30`.)*
 
-##### 4.11.1.2 Configuring Alerting Policy
+---
 
-1.  In the Alerting section, click on Policies.
-2.  Find the Policy named ‘Resource Reaching Quotas’. This policy was created
-    via Terraform code above.
-3.  Click Edit.
-4.  It opens an Edit Alerting Policy page. Leave the current condition metric as
-    is, and click on Next.
-5.  In the Notification Options, Select the Slack Channel that you created above.
-6.  Click on Save.
+### 4.3 Opening the Dashboard & Granting Access to Teammates
 
-You should now receive alerts in your Slack channel whenever a quota reaches
-the specified threshold limit.
+#### Open the Dashboard in Your Browser
 
-## 5. Release Note
+Print your live dashboard URL and open it in your browser:
 
-### v4.0.0: Quota Monitoring across GCP services
+```bash
+terraform -chdir=terraform/example output -raw dashboard_url && echo
+```
 
-#### New
+Because **Direct Cloud Run IAP** is enabled, opening that URL in your browser automatically signs you in with your Google corporate identity—no local proxy tunnel is needed.
 
-*   The new version provides visibility into Quotas across various GCP services
-    beyond the original GCE (Compute).
-*   New Looker Studio Dashboard template reporting metrics across GCP services
+#### Granting Dashboard Access to Additional Users or Teams
 
-#### Known Limitations
+QMS enforces a **two-layer security model** so different teams can safely share a single dashboard URL while only seeing the projects they are authorized to view:
 
-*   The records are grouped by hour. Scheduler need to be configured to start
-    running preferably at the beginning of the hour.
-*   Out of the box solution is configured to scan quotas ‘once every day’. The
-    SQL query to build the dashboard uses current date to filter the records. If
-    you change the frequency, make changes to the query to rightly reflect the
-    latest data.
+1. **Layer 1 — Who Can Open the Dashboard URL (Identity-Aware Proxy):**
+   Add the user (`"user:alice@example.com"`) or Google Group (`"group:cloud-platform@example.com"`) to `dashboard_invokers` in `terraform/example/terraform.tfvars`, then re-run `terraform -chdir=terraform/example apply`.
+2. **Layer 2 — Which Projects Each User Sees Inside the Dashboard (Row-Level IAM):**
+   The dashboard automatically checks which projects the signed-in user has permission to inspect (`cloudquotas.quotaInfos.list`, included in the standard **`roles/cloudquotas.viewer`** role).
+   * **To let a user see all projects in the Organization:**
+     ```bash
+     gcloud organizations add-iam-policy-binding "$ORG_ID" \
+       --member="user:alice@example.com" \
+       --role="roles/cloudquotas.viewer"
+     ```
+   * **To let a user see only projects inside a specific Folder:**
+     ```bash
+     gcloud resource-manager folders add-iam-policy-binding FOLDER_ID \
+       --member="user:alice@example.com" \
+       --role="roles/cloudquotas.viewer"
+     ```
+   * **To let a user see only a single Project:**
+     ```bash
+     gcloud projects add-iam-policy-binding TARGET_PROJECT_ID \
+       --member="user:alice@example.com" \
+       --role="roles/cloudquotas.viewer"
+     ```
 
-### v4.4.0
+---
 
-#### New in v4.4.0
+### 4.4 Troubleshooting & Updating
 
-*   The new version includes a fix that converts the data pull process to use
-    the Montoring Query Language (MQL). This allows QMS to pull the limit and
-    current usage at the exact same time, so reporting queries can be more
-    tightly scoped, eliminating over reporting problems.
+| Symptom | Cause & Fix |
+| --- | --- |
+| **Browser shows `403 Forbidden` / IAP access screen when opening `dashboard_url`** | 1. Ensure your email or Google Group is listed in `dashboard_invokers` in `terraform/example/terraform.tfvars` and run `terraform -chdir=terraform/example apply`.<br>2. If you just ran `terraform apply`, wait \~1–2 minutes for IAM policy propagation and refresh the browser tab. |
+| **Dashboard loads, but shows `0 projects in your scope (Access Restricted)`** | You have IAP access to open the web app, but your user account does not yet hold `roles/cloudquotas.viewer` on any monitored project, folder, or organization. Grant `roles/cloudquotas.viewer` using one of the commands in [Section 4.3](#43-opening-the-dashboard--granting-access-to-teammates). |
+| **`terraform apply` fails with `Error 403` on `google_organization_iam_member`** | Your account needs `roles/resourcemanager.organizationAdmin` at the Organization level (`$ORG_ID`) so Terraform can bind read-only viewer roles to `qms-collector` and `qms-dashboard`. See the expandable admin commands in [Section 4.1](#41-before-you-begin-key-google-cloud-concepts--prerequisites). |
+| **`gcloud builds submit` fails with `Permission 'storage.objects.get' denied`** | Ensure you completed **Step 4** (`terraform apply -target=...`) so the `${PROJECT_ID}-qms-build-source` bucket and `qms-build` IAM binding exist, and make sure `--gcs-source-staging-dir="gs://${PROJECT_ID}-qms-build-source/source"` is included in your `gcloud builds submit` command. |
+| **A specific monitored project is missing from the dashboard after collection** | 1. Verify `monitoring.googleapis.com` is enabled on that project (`gcloud services enable monitoring.googleapis.com --project=TARGET_PROJECT_ID`).<br>2. Confirm that the project has active API usage emitting `serviceruntime.googleapis.com/quota/*` metrics and that your user account holds `roles/cloudquotas.viewer` on that project (or its parent Folder/Organization). |
+| **How do I update the running app after pulling new code?** | 1. Run `git pull`<br>2. Re-run the `gcloud builds submit` command from **Step 5**<br>3. Run:<br>`gcloud run services update qms-dashboard --project="$PROJECT_ID" --region="$REGION" --image="${REGION}-docker.pkg.dev/${PROJECT_ID}/qms/qms:v6"`<br>`gcloud run jobs update qms-collector --project="$PROJECT_ID" --region="$REGION" --image="${REGION}-docker.pkg.dev/${PROJECT_ID}/qms/qms:v6"` |
 
-    To upgrade existing installations:
+---
 
-    *   Re-run the Terraform, to update the Cloud Functions and Scheduled Query
-    *   Update the SQL used in the Looker Studio dashboard according to Step #7
-        of [4.10 Looker Studio Dashboard setup](#410-looker-studio-dashboard-setup).
+## 5. Local Development & Testing
 
-## 6. What is Next
+```bash
+# Run formatter, linter (including flake8-bandit security rules), and unit tests
+uv run ruff format --check .
+uv run ruff check .
+uv run pytest
 
-1.  Graphs (Quota utilization over a period of time)
-2.  Search project, folder, org, region
-3.  Threshold configurable for each metric
+# Reconcile sample quota ratios against Cloud Console
+uv run python -m collector.cli \
+  --billing-project <HOST_PROJECT_ID> \
+  --organization <ORG_ID> \
+  --days 7 \
+  verify --limit 20
+```
 
-## 7. Getting Support
+---
 
-Quota Monitoring Solution is a project based on open source contributions. We'd
-love for you to [report issues, file feature requests][new-issue], and
-[send pull requests][new-pr] (see [Contributing](README.md#7-contributing)). Quota
-Monitoring Solution is not officially covered by the Google Cloud product support.
+## 6. Cost
 
-## 8. Contributing
+QMS v6 is designed to run at minimal operational cost by combining scale-to-zero serverless workloads, free BigQuery batch load jobs, in-memory stale-while-revalidate view caching, and Direct Cloud Run IAP (avoiding the fixed \~$18/month cost of an External Application Load Balancer).
 
-*   [Contributing guidelines][contributing-guidelines]
-*   [Code of conduct][code-of-conduct]
+### 6.1 Cost Components
 
-<!-- LINKS: https://www.markdownguide.org/basic-syntax/#reference-style-links -->
+* **Cloud Run Job (`qms-collector`)**: `1 vCPU`, `1 GiB` memory, executed once daily (`30 2 * * *`). Parallel 8-worker execution with `14 RPS` rate limiting keeps wall-clock runtime short (\~1.5 minutes/day for 100 projects).
+* **Cloud Run Service (`qms-dashboard`)**: `1 vCPU`, `512 MiB` memory with `min_instance_count = 0` (scales to zero when idle). Client-side filtering/sorting and a 5-minute Stale-While-Revalidate (SWR) in-memory cache minimize active CPU time.
+* **BigQuery (`quota_monitoring`)**:
+  * **Ingestion**: Uses batch load jobs (`load_table_from_json`), which are **$0.00 (free)**.
+  * **Storage**: Partitioned by `usage_date_utc` and clustered by `(project_id, service, quota_metric)` with 400-day retention (\~1.4 GB logical storage for 100 projects; partitions older than 90 days automatically drop to Long-Term Storage pricing).
+  * **Queries**: Views (`quota_latest`, `quota_peaks`, `quota_movers`) prune `quota_daily` to the most recent 30–35 partitions, and the dashboard caches view snapshots in memory for 5 minutes rather than issuing per-click queries.
+* **Cloud Monitoring, Cloud Quotas, Cloud Asset & CRM APIs**: Cloud Quotas, Cloud Asset Inventory, and Cloud Resource Manager API calls are free; Cloud Monitoring API reads (`query_range` on GCP `serviceruntime` quota metrics) include 1,000,000 free API read calls/month per billing account ($0.01 per 1,000 calls thereafter).
+* **Direct Cloud Run IAP, Cloud Scheduler & Artifact Registry**: Direct Cloud Run IAP has no hourly load-balancer fee; Cloud Scheduler is $0.10/month for the single daily cron job; Artifact Registry stores one \~180 MB container image (\~$0.02/month).
 
-[code-of-conduct]: code-of-conduct.md
-[contributing-guidelines]: CONTRIBUTING.md
-[new-issue]: https://github.com/google/quota-monitoring-solution/issues/new
-[new-pr]: https://github.com/google/quota-monitoring-solution/compare
+### 6.2 Estimated Monthly Cost & Scaling by Project Count
+
+Because `QuotaInfo` limit definitions are cached per GCP service (`O(distinct services)` rather than `O(projects × services)`), `quota_daily` views are partition-pruned, and the dashboard serves cached view snapshots in memory, total cost scales gently as the number of monitored projects grows:
+
+| Monitored Projects | Daily Collector Runtime | Cloud Run (`qms-collector` + `qms-dashboard`) | BigQuery (Storage + Pruned View Queries) | Monitoring API, Scheduler & Artifact Registry | **Estimated Total Monthly Cost (Gross List Price)** |
+| --- | --- | ---: | ---: | ---: | ---: |
+| **100 Projects** | \~1.5 min / day | \~$1.45 – $2.00 | \~$0.20 – $1.10 | \~$0.20 – $0.25 | **\~$1.85 – $3.35 / month** |
+| **500 Projects** | \~7 min / day | \~$2.10 – $2.80 | \~$0.95 – $2.50 | \~$0.50 – $0.65 | **\~$3.55 – $5.95 / month** |
+| **1,000 Projects** | \~14 min / day | \~$3.00 – $3.90 | \~$1.90 – $4.50 | \~$0.90 – $1.10 | **\~$5.80 – $9.50 / month** |
+
+*(When GCP monthly free tiers for Cloud Run, BigQuery 1 TiB query / 10 GB storage, and Cloud Monitoring 1M API reads are available on the billing account, net cost for a 100-project deployment is typically under **$0.25 / month**.)*
+
+> **Disclaimer:** Costs are indicatory and to be used purely for estimation. Actual costs should be monitored for accuracy.
+
+---
+
+## 7. Getting Support & Contributing
+
+* [Contributing guidelines](CONTRIBUTING.md)
+* [Code of conduct](code-of-conduct.md)
+* Quota Monitoring Solution is an open-source solution and is not officially covered by Google Cloud product support.
