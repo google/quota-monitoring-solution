@@ -241,12 +241,12 @@ def _collect_enriched_rollups(
 ) -> tuple[list[DailyRollup], dict[str, Placement]]:
     """Run the shared discovery -> usage -> definition -> rollup -> recommender pipeline."""
     projects, placements = resolve_projects(args)
-    placements = enrich_placements(projects, placements, billing_project=args.billing_project)
+    placements = enrich_placements(projects, placements, billing_project=args.host_project)
     bundle, definitions = gather(
-        projects=projects, billing_project=args.billing_project, days=args.days
+        projects=projects, billing_project=args.host_project, days=args.days
     )
     rows = build_rollups(bundle, definitions)
-    enrich_rollups(rows, bundle, billing_project=args.billing_project)
+    enrich_rollups(rows, bundle, billing_project=args.host_project)
     return rows, placements
 
 
@@ -272,7 +272,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
 
     from .sinks.bigquery import BigQuerySink
 
-    sink = BigQuerySink(args.billing_project, args.dataset, location=args.bq_location)
+    sink = BigQuerySink(args.host_project, args.dataset, location=args.bq_location)
     sink.ensure_table()
     sink.delete_days(sorted({row.usage_date_utc for row in rows}))
     sink.write(rows, collected_at=dt.datetime.now(dt.UTC), placements=placements)
@@ -382,10 +382,10 @@ def cmd_views(args: argparse.Namespace) -> int:
 
     from .sinks.views import ensure_views
 
-    client = bigquery.Client(project=args.billing_project, location=args.bq_location)
-    created = ensure_views(client, args.billing_project, args.dataset)
+    client = bigquery.Client(project=args.host_project, location=args.bq_location)
+    created = ensure_views(client, args.host_project, args.dataset)
     for name in created:
-        print(f"  {args.billing_project}.{args.dataset}.{name}")
+        print(f"  {args.host_project}.{args.dataset}.{name}")
     print(f"{len(created)} views ready")
     return 0
 
@@ -401,7 +401,7 @@ def resolve_projects(args: argparse.Namespace) -> tuple[list[str], dict[str, Pla
     if args.projects:
         return args.projects, {}
     if args.organization:
-        hierarchy = HierarchySource(billing_project=args.billing_project)
+        hierarchy = HierarchySource(billing_project=args.host_project)
         nodes = hierarchy.walk(f"organizations/{args.organization}")
         _LOG.info("discovered %d active projects in org %s", len(nodes), args.organization)
         placements = {
@@ -413,13 +413,14 @@ def resolve_projects(args: argparse.Namespace) -> tuple[list[str], dict[str, Pla
             for node in nodes
         }
         return [node.project_id for node in nodes], placements
-    return [args.billing_project], {}
+    return [args.host_project], {}
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="qms", description=__doc__)
     parser.add_argument(
         "--billing-project",
+        dest="host_project",
         default=os.environ.get("QMS_PROJECT", ""),
         help="project hosting the dataset and billing the API calls",
     )
@@ -473,7 +474,7 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(levelname)s %(name)s: %(message)s",
     )
-    if not args.billing_project:
+    if not args.host_project:
         parser.error("--billing-project (or QMS_PROJECT) is required")
     return args.func(args)
 

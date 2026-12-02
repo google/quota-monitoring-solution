@@ -153,7 +153,7 @@ jobs:
 
       - name: Upload SARIF to code scanning
         if: always() && hashFiles('codemender.sarif') != ''
-        uses: github/codeql-action/upload-sarif@b96794f015dfd88f77b49b1c93e0fa7110f94c63 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: codemender.sarif
           category: codemender

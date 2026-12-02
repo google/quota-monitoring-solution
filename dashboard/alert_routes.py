@@ -167,6 +167,11 @@ def _normalize_requested_projects(
     return deduped
 
 
+def _log_safe(value: Any) -> str:
+    """Strip CR/LF characters before logging to prevent log-forging injection."""
+    return str(value).replace("\r", "").replace("\n", "")
+
+
 def _fetch_project_policies_batch(
     client: MonitoringAlertsClient,
     project_ids: Sequence[str],
@@ -193,7 +198,11 @@ def _fetch_project_policies_batch(
         try:
             cached = client.get_cached_qms_alert_policies(pid)
         except ValueError as exc:
-            _LOG.warning("invalid project id %s during alert policy cache lookup: %s", pid, exc)
+            _LOG.warning(
+                "invalid project id %s during alert policy cache lookup: %s",
+                _log_safe(pid),
+                _log_safe(exc),
+            )
             failed_projects.append(pid)
             continue
         if cached is not None:
@@ -218,7 +227,7 @@ def _fetch_project_policies_batch(
         for fut in pending:
             fut.cancel()
             pid = future_to_project[fut]
-            _LOG.warning("alert policy lookup timed out for project %s", pid)
+            _LOG.warning("alert policy lookup timed out for project %s", _log_safe(pid))
             failed_projects.append(pid)
 
         for fut in done:
@@ -226,16 +235,26 @@ def _fetch_project_policies_batch(
             try:
                 policies = fut.result()
             except MonitoringPermissionError as exc:
-                _LOG.warning("alert policy lookup forbidden for project %s: %s", pid, exc)
+                _LOG.warning(
+                    "alert policy lookup forbidden for project %s: %s",
+                    _log_safe(pid),
+                    _log_safe(exc),
+                )
                 forbidden_projects.append(pid)
                 continue
             except MonitoringError as exc:
-                _LOG.warning("alert policy lookup skipped for project %s: %s", pid, exc)
+                _LOG.warning(
+                    "alert policy lookup skipped for project %s: %s",
+                    _log_safe(pid),
+                    _log_safe(exc),
+                )
                 failed_projects.append(pid)
                 continue
             except Exception as exc:  # noqa: BLE001
                 _LOG.warning(
-                    "unexpected alert policy lookup error for project %s: %s", pid, exc
+                    "unexpected alert policy lookup error for project %s: %s",
+                    _log_safe(pid),
+                    _log_safe(exc),
                 )
                 failed_projects.append(pid)
                 continue
@@ -337,7 +356,7 @@ def _emit_audit_log(
         "outcome": outcome,
         "detail": detail,
     }
-    _LOG.info("%s", json.dumps(record, sort_keys=True))
+    _LOG.info("%s", _log_safe(json.dumps(record, sort_keys=True)))
 
 
 def _build_threshold_previews(
@@ -898,7 +917,7 @@ def api_create_alert_policy(
         return JSONResponse(
             status_code=409,
             content={
-                "detail": str(exc),
+                "detail": "A QMS alert policy already exists for this quota.",
                 "existing_policy": exc.existing.as_dict(),
             },
         )

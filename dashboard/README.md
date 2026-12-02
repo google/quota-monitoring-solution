@@ -66,8 +66,8 @@ scoped to the caller's authorized viewer projects.
         `{"status": "ok"}`.
     -   `[app.py:readyz]`: `GET /readyz` returning
         `JSONResponse({"status": "ok"}, 200)` on `repo().freshness()` success or
-        `JSONResponse({"status": "degraded", "error": str(exc)}, 503)` on
-        failure.
+        `JSONResponse({"status": "degraded", "error": "warehouse_unavailable"}, 503)` on
+        failure (logging exception details server-side).
     -   `[app.py:index]`: `GET /` (`HTMLResponse`, renders
         [index.html](./templates/index.html)) with query params `min_ratio`
         (`0.0..1.0`, default `0.0`), `project_id`, `service`, `quota_metric`,

@@ -198,8 +198,11 @@ def healthz() -> dict:
 def readyz() -> JSONResponse:
     try:
         repo().freshness()
-    except Exception as exc:  # noqa: BLE001 - surfaced to the caller verbatim
-        return JSONResponse({"status": "degraded", "error": str(exc)}, status_code=503)
+    except Exception as exc:  # noqa: BLE001
+        _LOG.warning("readiness check failed: %s", exc)
+        return JSONResponse(
+            {"status": "degraded", "error": "warehouse_unavailable"}, status_code=503
+        )
     return JSONResponse({"status": "ok"})
 
 

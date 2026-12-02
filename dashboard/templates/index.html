@@ -777,11 +777,10 @@
     } else {
       for (const [val, count] of filtered) {
         const sel = state[facet] === val ? 'selected' : '';
-        const escaped = val.replace(/'/g, "\\'");
         const label = facet === 'metric' ? shortMetric(val) : (facet === 'service' ? shortService(val) : val);
         html += `
-          <div class="dd-item ${sel}" onclick="selectFacet('${facet}', '${escaped}')">
-            <span class="dd-item-label mono" title="${val}">${label}</span>
+          <div class="dd-item ${sel}" data-facet="${escHtml(facet)}" data-value="${escHtml(val)}" onclick="selectFacet(this.dataset.facet, this.dataset.value)">
+            <span class="dd-item-label mono" title="${escHtml(val)}">${escHtml(label)}</span>
             <span class="dd-item-count">${count}</span>
           </div>`;
       }
