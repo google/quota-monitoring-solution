@@ -1,0 +1,1128 @@
+{% macro set_up_alert_button(extra_class='') -%}<button type="button" class="{% if extra_class %}{{ extra_class }} {% endif %}btn-row-alert" onclick="QmsAlerts.openRowAlert(this, event)" title="Set up GCP Cloud Monitoring alert for this quota">Set Up</button>{%- endmacro -%}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Organization-wide Google Cloud Quota Monitoring Console — 7-day and 30-day peak utilization, movers, hierarchy rollups, and data quality telemetry.">
+  <title>{% block title %}Quota Monitoring Console{% endblock %}</title>
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=6">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6">
+  <link rel="apple-touch-icon" href="/favicon.png?v=6">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/alerts.css?v={{ asset_version }}">
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script defer src="/static/alerts.js?v={{ asset_version }}"></script>
+  <style>
+    :root {
+      --bg-app: #f8fafc;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f1f5f9;
+      --bg-hover: #f1f5f9;
+      --bg-selected: #eff6ff;
+      --border-subtle: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --brand-blue: #1a73e8;
+      --brand-blue-hover: #1557b0;
+      --brand-blue-soft: #e8f0fe;
+
+      /* Severity tokens */
+      --sev-critical-bg: #fef2f2;
+      --sev-critical-text: #b91c1c;
+      --sev-critical-border: #fecaca;
+      --sev-critical-bar: #dc2626;
+
+      --sev-warning-bg: #fff7ed;
+      --sev-warning-text: #c2410c;
+      --sev-warning-border: #fed7aa;
+      --sev-warning-bar: #ea580c;
+
+      --sev-elevated-bg: #fefce8;
+      --sev-elevated-text: #a16207;
+      --sev-elevated-border: #fef08a;
+      --sev-elevated-bar: #ca8a04;
+
+      --sev-ok-bg: #f0fdf4;
+      --sev-ok-text: #15803d;
+      --sev-ok-border: #bbf7d0;
+      --sev-ok-bar: #16a34a;
+
+      --sev-unknown-bg: #f1f5f9;
+      --sev-unknown-text: #475569;
+      --sev-unknown-border: #e2e8f0;
+      --sev-unknown-bar: #94a3b8;
+
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 10px;
+      --shadow-sm: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 4px 12px -2px rgba(15, 23, 42, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+      --shadow-lg: 0 12px 28px -4px rgba(15, 23, 42, 0.14), 0 4px 10px -2px rgba(15, 23, 42, 0.06);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background-color: var(--bg-app);
+      color: var(--text-primary);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* Top Console App Bar */
+    .console-header {
+      background: #0f172a;
+      color: #f8fafc;
+      border-bottom: 1px solid #1e293b;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+    .console-header-inner {
+      max-width: 1680px;
+      margin: 0 auto;
+      padding: 0 24px;
+      height: 52px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .console-logo {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+      color: #ffffff;
+    }
+    .console-logo-icon {
+      height: 26px;
+      width: auto;
+      display: block;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+    .header-divider {
+      width: 1px;
+      height: 20px;
+      background: #334155;
+    }
+    .context-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+    .context-pill strong {
+      color: #f8fafc;
+      font-weight: 500;
+    }
+    .freshness-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
+    }
+    .header-actions {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .btn-header {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #e2e8f0;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn-header:hover {
+      background: #334155;
+      border-color: #475569;
+      color: #ffffff;
+    }
+    .btn-header.loading svg {
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Alert Bell & Popover */
+    .alert-bell-wrap {
+      position: relative;
+      display: inline-flex;
+    }
+    .alert-badge-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      background: #334155;
+      color: #cbd5e1;
+    }
+    .alert-badge-count.has-alerts {
+      background: #dc2626;
+      color: #ffffff;
+      box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.28);
+    }
+    .alerts-popover {
+      position: absolute;
+      top: calc(100% + 8px);
+      right: 0;
+      width: 420px;
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-md);
+      z-index: 200;
+      display: none;
+      overflow: hidden;
+    }
+    .alerts-popover.open {
+      display: block;
+    }
+    .alerts-pop-header {
+      padding: 10px 14px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .alerts-push-bar {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #f8fafc;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+    .alerts-pop-list {
+      max-height: 280px;
+      overflow-y: auto;
+    }
+    .alerts-pop-item {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+    .alerts-pop-item:hover {
+      background: var(--bg-hover);
+    }
+    .btn-mini {
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: #ffffff;
+      color: var(--text-primary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-mini:hover {
+      border-color: var(--brand-blue);
+      color: var(--brand-blue);
+    }
+
+
+    /* Main Container */
+    .console-main {
+      max-width: 1680px;
+      margin: 0 auto;
+      padding: 20px 24px 40px;
+    }
+
+    /* Error Banner */
+    .alert-error {
+      margin-bottom: 16px;
+      padding: 14px 16px;
+      background: var(--sev-critical-bg);
+      border: 1px solid var(--sev-critical-border);
+      border-radius: var(--radius-md);
+      color: var(--sev-critical-text);
+    }
+    .alert-error-title {
+      font-weight: 600;
+      margin: 0 0 6px;
+    }
+    .alert-error-pre {
+      margin: 0;
+      font-size: 12px;
+      white-space: pre-wrap;
+    }
+
+    /* KPI Summary Cards */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 1100px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .kpi-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      box-shadow: var(--shadow-sm);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+      position: relative;
+      overflow: hidden;
+    }
+    .kpi-card.interactive {
+      cursor: pointer;
+    }
+    .kpi-card.interactive:hover {
+      border-color: #93c5fd;
+      box-shadow: var(--shadow-md);
+    }
+    .kpi-card.active-card {
+      border-color: var(--brand-blue);
+      background: #f8fbff;
+      box-shadow: 0 0 0 1px var(--brand-blue);
+    }
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 700;
+      margin-top: 4px;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    /* Navigation Tabs */
+    .console-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      border-bottom: 1px solid var(--border-subtle);
+      margin-bottom: 16px;
+    }
+    .tab-btn {
+      appearance: none;
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      padding: 10px 16px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+      border-radius: 6px 6px 0 0;
+    }
+    .tab-btn:hover {
+      color: var(--text-primary);
+      background: rgba(15, 23, 42, 0.03);
+    }
+    .tab-btn.active {
+      color: var(--brand-blue);
+      border-bottom-color: var(--brand-blue);
+      font-weight: 600;
+    }
+    .tab-count {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .tab-btn.active .tab-count {
+      background: var(--brand-blue-soft);
+      color: var(--brand-blue);
+    }
+
+    /* Console Filter Toolbar */
+    .filter-toolbar {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      box-shadow: var(--shadow-sm);
+    }
+    .filter-group-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      margin-right: 2px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    /* Searchable Dropdown Component */
+    .dd-root {
+      position: relative;
+      display: inline-block;
+    }
+    .dd-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 12.5px;
+      color: var(--text-primary);
+      cursor: pointer;
+      transition: all 0.12s ease;
+      max-width: 280px;
+    }
+    .dd-trigger:hover {
+      border-color: #94a3b8;
+      background: #f8fafc;
+    }
+    .dd-trigger.has-value {
+      background: var(--brand-blue-soft);
+      border-color: #93c5fd;
+      color: #1e40af;
+      font-weight: 500;
+    }
+    .dd-trigger-key {
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+    .dd-trigger.has-value .dd-trigger-key {
+      color: #1d4ed8;
+    }
+    .dd-trigger-val {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 170px;
+    }
+    .dd-clear-inline {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      color: #1d4ed8;
+      font-size: 13px;
+      line-height: 1;
+    }
+    .dd-clear-inline:hover {
+      background: rgba(29, 78, 216, 0.15);
+    }
+    .dd-menu {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      width: 340px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-lg);
+      z-index: 40;
+      display: none;
+      overflow: hidden;
+    }
+    .dd-menu.open {
+      display: block;
+    }
+    .dd-search-wrap {
+      padding: 8px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: #f8fafc;
+    }
+    .dd-search {
+      width: 100%;
+      height: 30px;
+      padding: 0 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 5px;
+      font-family: inherit;
+      font-size: 12.5px;
+      outline: none;
+      background: #ffffff;
+    }
+    .dd-search:focus {
+      border-color: var(--brand-blue);
+      box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.15);
+    }
+    .dd-list {
+      max-height: 280px;
+      overflow-y: auto;
+      padding: 4px 0;
+    }
+    .dd-item {
+      padding: 7px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      font-size: 12.5px;
+      color: var(--text-primary);
+    }
+    .dd-item:hover {
+      background: var(--bg-hover);
+    }
+    .dd-item.selected {
+      background: var(--bg-selected);
+      color: var(--brand-blue);
+      font-weight: 600;
+    }
+    .dd-item-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dd-item-count {
+      font-size: 11px;
+      color: var(--text-muted);
+      background: var(--bg-subtle);
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    .dd-empty {
+      padding: 14px 12px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    /* Quick Search & Threshold Pills */
+    .quick-search-input {
+      height: 32px;
+      width: 210px;
+      padding: 0 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 12.5px;
+      outline: none;
+    }
+    .quick-search-input:focus {
+      border-color: var(--brand-blue);
+      box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.15);
+    }
+    .segmented-group {
+      display: inline-flex;
+      background: var(--bg-subtle);
+      padding: 2px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      padding: 4px 9px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .seg-btn:hover {
+      color: var(--text-primary);
+    }
+    .seg-btn.active {
+      background: var(--bg-surface);
+      color: var(--brand-blue);
+      font-weight: 600;
+      box-shadow: var(--shadow-sm);
+    }
+    .btn-reset-filters {
+      border: none;
+      background: transparent;
+      color: var(--brand-blue);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 4px;
+    }
+    .btn-reset-filters:hover {
+      background: var(--brand-blue-soft);
+    }
+    .toolbar-right {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    /* Data Table Surface */
+    .table-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+    }
+    .table-scroll {
+      overflow-y: auto;
+      overflow-x: hidden;
+      max-height: calc(100vh - 285px);
+      min-height: 360px;
+    }
+    table.console-table {
+      width: 100%;
+      table-layout: fixed;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 12px;
+    }
+    .console-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border-strong);
+      padding: 8px 8px;
+      text-align: left;
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      user-select: none;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .console-table thead th.sortable {
+      cursor: pointer;
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+    .console-table thead th.sortable:hover {
+      background: #eef2f6;
+      color: var(--text-primary);
+    }
+    .console-table thead th.sorted {
+      color: var(--brand-blue);
+      background: #f0f6ff;
+    }
+    .sort-indicator {
+      display: inline-block;
+      margin-left: 2px;
+      font-size: 10px;
+      opacity: 0.45;
+    }
+    .console-table thead th.sorted .sort-indicator {
+      opacity: 1;
+    }
+    .console-table thead th.num-col,
+    .console-table tbody td.num-col {
+      text-align: right;
+    }
+    .console-table tbody tr {
+      transition: background-color 0.08s ease;
+    }
+    .console-table tbody tr td {
+      padding: 7px 8px;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: middle;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .console-table tbody tr.clickable-row {
+      cursor: pointer;
+    }
+    .console-table tbody tr.clickable-row:hover {
+      background-color: #f4f8fd;
+    }
+
+    /* Cell Typography & Badges */
+    .cell-project {
+      font-weight: 500;
+      color: var(--text-primary);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .cell-service-main {
+      font-weight: 500;
+      color: var(--text-primary);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .cell-metric-main {
+      font-weight: 500;
+      color: var(--text-primary);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      line-height: 1.35;
+    }
+    .loc-chip {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .limit-type-main {
+      font-weight: 500;
+      color: var(--text-primary);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      line-height: 1.35;
+    }
+    .scope-pill {
+      padding: 0 5px;
+      border-radius: 3px;
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+      font-weight: 500;
+    }
+
+    /* Utilization Cell (Meter + Badge) */
+    .pct-cell {
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .pct-bar-track {
+      width: 30px;
+      height: 5px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .pct-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+    }
+    .sev-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-end;
+      min-width: 48px;
+      padding: 2px 5px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      border: 1px solid transparent;
+    }
+    .sev-critical {
+      background: var(--sev-critical-bg);
+      color: var(--sev-critical-text);
+      border-color: var(--sev-critical-border);
+    }
+    .sev-warning {
+      background: var(--sev-warning-bg);
+      color: var(--sev-warning-text);
+      border-color: var(--sev-warning-border);
+    }
+    .sev-elevated {
+      background: var(--sev-elevated-bg);
+      color: var(--sev-elevated-text);
+      border-color: var(--sev-elevated-border);
+    }
+    .sev-ok {
+      background: var(--sev-ok-bg);
+      color: var(--sev-ok-text);
+      border-color: var(--sev-ok-border);
+    }
+    .sev-unknown {
+      background: var(--sev-unknown-bg);
+      color: var(--sev-unknown-text);
+      border-color: var(--sev-unknown-border);
+    }
+
+    /* Slide-over Drawer */
+    .drawer-scrim {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.35);
+      backdrop-filter: blur(1px);
+      z-index: 50;
+      display: none;
+    }
+    .drawer-scrim.open { display: block; }
+    .drawer-panel {
+      position: fixed;
+      top: 0;
+      right: 0;
+      height: 100%;
+      width: 100%;
+      max-width: 680px;
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-lg);
+      z-index: 60;
+      transform: translateX(100%);
+      transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+      display: flex;
+      flex-direction: column;
+    }
+    .drawer-panel.open {
+      transform: translateX(0);
+    }
+    .drawer-header {
+      padding: 18px 22px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      background: #f8fafc;
+    }
+    .drawer-body {
+      padding: 20px 22px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .drawer-close {
+      margin-left: auto;
+      border: 1px solid var(--border-subtle);
+      background: #ffffff;
+      width: 30px;
+      height: 30px;
+      border-radius: 6px;
+      font-size: 18px;
+      line-height: 1;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .drawer-close:hover {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="console-header">
+    <div class="console-header-inner">
+      <div class="console-logo">
+        <img src="/static/logo.png?v=6" alt="" class="console-logo-icon" width="39" height="26">
+        <span>Cloud Quota Monitoring</span>
+      </div>
+
+      <div class="header-divider"></div>
+
+      {% if host_project %}
+      <div class="context-pill" title="BigQuery Host Project & Dataset">
+        <span>Dataset:</span>
+        <strong class="mono">{{ host_project }}.{{ dataset }}</strong>
+      </div>
+      {% endif %}
+
+      <div class="freshness-meta">
+        {% if freshness and freshness.collected_at %}
+          <span class="status-dot" title="Warehouse connected"></span>
+          <span>Last snapshot: <strong>{{ freshness.collected_at.strftime('%Y-%m-%d %H:%M UTC') }}</strong> &middot; {{ "{:,}".format(freshness.rows_total or 0) }} daily records</span>
+        {% else %}
+          <span>No collection recorded yet</span>
+        {% endif %}
+      </div>
+
+      <div class="header-actions">
+        {% if authz and authz.email %}
+        <div class="context-pill" title="Verified caller identity ({{ authz.auth_source | upper }}) and projects where caller holds {{ authz.permission }}">
+          <span>Viewer:</span>
+          <strong class="mono">{{ authz.email }}</strong>
+          <span>&middot; {{ authz.allowed_count }}/{{ authz.total_projects }} projects</span>
+        </div>
+        {% endif %}
+
+        {% set alert_list = alerts or [] %}
+        {% set thresh_pct = ((alert_threshold or 0.80) * 100) | int %}
+        <div class="alert-bell-wrap" id="alert-bell-root">
+          <button type="button" id="btn-alerts" class="btn-header" onclick="toggleAlertsPopover(event)" title="Quota utilization alerts (&ge; {{ thresh_pct }}%) and browser push notifications">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            <span>Alerts</span>
+            <span id="alert-badge-count" class="alert-badge-count {% if alert_list | length > 0 %}has-alerts{% endif %}">{{ alert_list | length }}</span>
+          </button>
+
+          <div id="alerts-popover" class="alerts-popover" data-creation-enabled="{{ 'true' if alert_creation_enabled else 'false' }}" onclick="event.stopPropagation()">
+            <div class="alerts-pop-header">
+              <span>Threshold Alerts (&ge; {{ thresh_pct }}% Utilization)</span>
+              <span class="mono" style="color: var(--text-secondary); font-size: 11px;">{{ alert_list | length }} active</span>
+            </div>
+            <div class="alerts-push-bar">
+              <span id="push-status-label">Browser push on daily &ge; {{ thresh_pct }}% breaches</span>
+              <div style="display: flex; gap: 6px;">
+                <button type="button" id="btn-enable-push" class="btn-mini" onclick="enableBrowserPush()">Enable push</button>
+                <button type="button" id="btn-test-push" class="btn-mini" onclick="sendTestPush()" title="Send a sample desktop push notification">Test</button>
+              </div>
+            </div>
+            <div id="alerts-pop-coverage-note" class="alerts-pop-coverage-note hidden"></div>
+            <div class="alerts-pop-list" id="alerts-pop-list">
+              {% if alert_list %}
+                {% for a in alert_list %}
+                  {% set a_metric_short = a.quota_metric.split('/', 1)[1] if (a.quota_metric and '/' in a.quota_metric) else (a.quota_metric or '') %}
+                  <div class="alerts-pop-item"
+                       data-project="{{ a.project_id }}"
+                       data-service="{{ a.service }}"
+                       data-metric="{{ a.quota_metric }}"
+                       data-limit="{{ a.limit_name }}"
+                       data-location="{{ a.location }}"
+                       data-quota-key="{{ a.qms_quota_key }}"
+                       onclick="QmsAlerts.openFromElement(this, false)">
+                    <div style="min-width: 0;">
+                      <div class="mono" style="font-size: 12px; font-weight: 600; color: var(--brand-blue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ a_metric_short }}</div>
+                      <div class="mono" style="font-size: 11px; color: var(--text-secondary);">{{ a.project_id }} &middot; {{ a.location }}</div>
+                    </div>
+                    <div class="alerts-pop-right">
+                      <span data-alert-coverage-slot data-alert-state="none">
+                        {{ set_up_alert_button('btn-mini') }}
+                      </span>
+                      <span class="sev-badge {% if a.worst_ratio >= 0.9 %}sev-critical{% else %}sev-warning{% endif %}">{{ (a.worst_ratio * 100) | round(1) }}%</span>
+                    </div>
+                  </div>
+                {% endfor %}
+              {% else %}
+                <div class="dd-empty" style="padding: 20px 14px;">
+                  All comparable quotas in your authorized projects are currently below {{ thresh_pct }}%.
+                </div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+
+        <button id="btn-refresh-cache" onclick="refreshCache()" class="btn-header" title="Clear in-memory cache and reload from BigQuery views">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5"/>
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+            <path d="M16 16h5v5"/>
+          </svg>
+          <span>Refresh cache</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="console-main">
+    {% if error %}
+      <div class="alert-error">
+        <p class="alert-error-title">Could not query BigQuery views</p>
+        <pre class="alert-error-pre mono">{{ error }}</pre>
+      </div>
+    {% endif %}
+    {% if authz and authz.total_projects > 0 and authz.allowed_count == 0 %}
+      <div class="alert-error" style="background: var(--sev-warning-bg); border-color: var(--sev-warning-border); color: var(--sev-warning-text);">
+        <p class="alert-error-title">No accessible projects for <span class="mono">{{ authz.email }}</span></p>
+        <p style="margin: 0; font-size: 12.5px;">
+          Dashboard visibility is scoped per user via IAM. Grant <code class="mono">roles/cloudquotas.viewer</code>
+          (or a custom role containing <code class="mono">{{ authz.permission }}</code>) to <code class="mono">{{ authz.email }}</code>
+          at the <strong>Project</strong>, <strong>Folder</strong>, or <strong>Organization</strong> level for the workloads you manage, then click <strong>Refresh cache</strong>.
+        </p>
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <template id="qms-set-up-btn-tpl">{{ set_up_alert_button() }}</template>
+
+  <script>
+    async function refreshCache() {
+      const btn = document.getElementById('btn-refresh-cache');
+      if (btn) btn.classList.add('loading');
+      await fetch('/api/refresh', {
+        method: 'POST',
+        headers: { 'X-QMS-Requested-With': 'fetch' },
+      });
+      location.reload();
+    }
+
+    function toggleAlertsPopover(ev) {
+      ev.stopPropagation();
+      const pop = document.getElementById('alerts-popover');
+      if (pop) {
+        const opened = pop.classList.toggle('open');
+        syncPushButtonState();
+        if (opened && window.QmsAlerts) {
+          window.QmsAlerts.loadAlertsBellCoverage(false);
+        }
+      }
+    }
+
+    document.addEventListener('click', () => {
+      const pop = document.getElementById('alerts-popover');
+      if (pop) pop.classList.remove('open');
+    });
+
+    function syncPushButtonState() {
+      const btn = document.getElementById('btn-enable-push');
+      const label = document.getElementById('push-status-label');
+      if (!btn || !label) return;
+      if (!('Notification' in window)) {
+        label.textContent = 'Browser notifications unsupported';
+        btn.style.display = 'none';
+        return;
+      }
+      if (Notification.permission === 'granted') {
+        btn.textContent = 'Push ON';
+        btn.style.borderColor = 'var(--sev-ok-border)';
+        btn.style.color = 'var(--sev-ok-text)';
+      } else if (Notification.permission === 'denied') {
+        btn.textContent = 'Blocked in browser';
+      } else {
+        btn.textContent = 'Enable push';
+      }
+    }
+
+    async function enableBrowserPush() {
+      if (!('Notification' in window)) return;
+      const perm = await Notification.requestPermission();
+      syncPushButtonState();
+      if (perm === 'granted') {
+        await checkAndNotifyAlerts(true);
+      }
+    }
+
+    function sendTestPush() {
+      if (!('Notification' in window)) return;
+      if (Notification.permission !== 'granted') {
+        enableBrowserPush();
+        return;
+      }
+      const n = new Notification('Cloud Quota Monitoring — Alert Check', {
+        body: 'Browser push notifications are active for quotas crossing 80% utilization.',
+        icon: '/favicon.png?v=6',
+      });
+      n.onclick = () => { window.focus(); n.close(); };
+    }
+
+    async function checkAndNotifyAlerts(forceNotify = false) {
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
+      try {
+        const res = await fetch('/api/alerts');
+        if (!res.ok) return;
+        const data = await res.json();
+        const badge = document.getElementById('alert-badge-count');
+        if (badge) {
+          badge.textContent = String(data.count || 0);
+          badge.classList.toggle('has-alerts', (data.count || 0) > 0);
+        }
+        if (!data.count || data.count <= 0) return;
+        const snapKey = `${data.snapshot_time}:${data.count}`;
+        const lastNotified = localStorage.getItem('qms_last_notified_snapshot');
+        if (!forceNotify && lastNotified === snapKey) return;
+        localStorage.setItem('qms_last_notified_snapshot', snapKey);
+
+        const top = data.alerts[0];
+        const metricShort = top.quota_metric.includes('/') ? top.quota_metric.split('/', 2)[1] : top.quota_metric;
+        const pct = (top.worst_ratio * 100).toFixed(1);
+        const n = new Notification(`QMS Quota Alert: ${data.count} quota(s) >= ${Math.round(data.threshold * 100)}%`, {
+          body: `Highest: ${top.project_id} · ${metricShort} (${top.location}) at ${pct}%`,
+          icon: '/favicon.png?v=6',
+        });
+        n.onclick = () => {
+          window.focus();
+          if (typeof setMinRatio === 'function') setMinRatio(0.8);
+          n.close();
+        };
+      } catch (_err) {
+        // Ignore transient background poll errors
+      }
+    }
+
+    syncPushButtonState();
+    checkAndNotifyAlerts(false);
+    setInterval(() => checkAndNotifyAlerts(false), 15 * 60 * 1000);
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
+

@@ -1,0 +1,25 @@
+# Keep the build context small and, more importantly, keep local credentials
+# and virtualenvs out of the image entirely.
+.venv/
+**/__pycache__/
+*.pyc
+.git/
+.github/
+.pytest_cache/
+.ruff_cache/
+.coverage
+*.egg-info/
+*.tfvars
+*.tfstate
+*.tfstate.*
+*.tfplan
+tests/
+terraform/
+security/
+scripts/
+img/
+*.md
+.gitignore
+.gcloudignore
+.markdownlint.json
+legacy/

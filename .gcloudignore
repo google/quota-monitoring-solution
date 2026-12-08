@@ -1,0 +1,14 @@
+# Cloud Build source staging exclusions. Keep uploads focused on the v6
+# container build context (Dockerfile, pyproject.toml, uv.lock, collector/, dashboard/).
+#!include:.gitignore
+.git/
+.github/
+# Must remain after #!include:.gitignore to override !legacy/terraform/example/terraform.tfvars.
+legacy/
+tests/
+terraform/
+security/
+scripts/
+img/
+*.md
+.markdownlint.json

@@ -1,0 +1,159 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: CI
+
+# Every commit on main and every pull request. These are the fast, deterministic
+# checks; deep AI-assisted scanning lives in codemender.yml.
+on:
+  push:
+    branches: [main, v6]
+  pull_request:
+    branches: [main, v6]
+
+# Deny by default; each job opts in to the least privilege it needs.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --locked --all-extras
+
+      # Ruff's "S" ruleset is flake8-bandit, so this pass is both style and
+      # pattern-level security. Failing here is intentional.
+      - name: Lint (includes flake8-bandit security rules)
+        run: uv run ruff check --output-format=github .
+
+      - name: Format check
+        run: uv run ruff format --check .
+
+      - name: Tests
+        run: uv run pytest -q
+
+  zizmor:
+    name: Workflow security (zizmor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+
+      # Audits these workflow files themselves for template injection,
+      # over-broad permissions, unpinned actions and credential persistence.
+      - name: Run zizmor
+        run: uvx zizmor --format sarif . > zizmor.sarif
+        continue-on-error: true
+
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          sarif_file: zizmor.sarif
+          category: zizmor
+
+      - name: Fail on findings
+        run: uvx zizmor --format plain .
+
+  iac:
+    name: IaC and container config (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Exclude archived QMS v5 Terraform under legacy/ while keeping full
+      # CRITICAL/HIGH enforcement on active v6 Terraform and Dockerfile.
+      LEGACY_SKIP_DIRS: legacy
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Scan Terraform and Dockerfiles
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          skip-dirs: ${{ env.LEGACY_SKIP_DIRS }}
+          format: sarif
+          output: trivy-config.sarif
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+          cache: true
+
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always() && hashFiles('trivy-config.sarif') != '' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+      # Second pass to fail the job. SARIF output and a non-zero exit code
+      # cannot be produced by the same invocation.
+      - name: Fail on findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          skip-dirs: ${{ env.LEGACY_SKIP_DIRS }}
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          cache: true
+
+  # Single required status check. Without this, adding or renaming a job means
+  # editing the branch ruleset, and a job that is skipped registers as pending
+  # rather than passing -- which silently blocks merges forever.
+  gate:
+    name: CI gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [test, zizmor, iac]
+    if: always()
+    steps:
+      - name: Verify all checks passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "upstream results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a required job did not succeed"
+              exit 1
+            fi
+          done
+          echo "all required jobs succeeded"
