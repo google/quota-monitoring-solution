@@ -56,7 +56,7 @@ SCHEMA = [
     bigquery.SchemaField("folder_id", "STRING"),
     bigquery.SchemaField("project_id", "STRING", mode="REQUIRED"),
     bigquery.SchemaField("project_number", "STRING"),
-    # Quota identity -- the full grain. v5 keyed on only three of these.
+    # Quota identity -- full 5-column grain (project, service, metric, limit, location).
     bigquery.SchemaField("service", "STRING", mode="REQUIRED"),
     bigquery.SchemaField("quota_metric", "STRING", mode="REQUIRED"),
     bigquery.SchemaField("limit_name", "STRING"),
@@ -125,7 +125,8 @@ class BigQuerySink:
         table.time_partitioning = bigquery.TimePartitioning(
             type_=bigquery.TimePartitioningType.DAY,
             field="usage_date_utc",
-            # v5 set this to one day, which made any 30-day peak impossible.
+            # Retention (default 400 days) is set on the table rather than the
+            # dataset so 7d/30d peak history is preserved.
             expiration_ms=retention_days * 86_400_000,
         )
         table.clustering_fields = ["project_id", "service", "quota_metric", "limit_name"]

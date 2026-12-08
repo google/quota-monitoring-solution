@@ -17,6 +17,9 @@ name: OSV-Scanner
 # OSV-Scanner reads uv.lock directly, which is why this repo keeps a committed
 # lockfile. Dependabot covers the same advisory data but opens PRs rather than
 # gating, so this is the blocking half of dependency security.
+# Archived QMS v5 Maven modules under legacy/ are excluded via per-directory
+# osv-scanner.toml files so active root manifests (uv.lock, .github/workflows/,
+# terraform/example/.terraform.lock.hcl) remain fully gated.
 on:
   pull_request:
     branches: [main, v6]

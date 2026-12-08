@@ -18,9 +18,9 @@ The row grain of everything downstream is:
 
     (project_id, service, quota_metric, limit_name, location)
 
-Keeping ``limit_name`` in the grain is what prevents the v5 defect where
-project-wide usage was divided by an unrelated limit (e.g. a per-user limit),
-producing consumption figures in the tens of thousands of percent.
+Keeping ``limit_name`` in the grain ensures project-wide usage is never paired
+with an unrelated limit (such as a per-user limit), preventing misleading
+utilization percentages.
 
 Live verification against Cloud Monitoring and Cloud Quotas APIs established the
 following, which this module encodes:
@@ -76,9 +76,9 @@ class QuotaClass(enum.Enum):
 class LimitScope(enum.Enum):
     """Who or what the limit applies to.
 
-    This is the axis v5 ignored. A limit scoped to a single user is not a
-    denominator for project-aggregate usage; dividing by it inflates the ratio
-    by roughly the number of active users.
+    A limit scoped to a single user is not a valid denominator for
+    project-aggregate usage; dividing by it would inflate the ratio by roughly
+    the number of active users.
     """
 
     PROJECT = "PROJECT"
@@ -125,13 +125,13 @@ class DataQualityFlag(enum.Enum):
     LIMIT_NON_POSITIVE = "LIMIT_NON_POSITIVE"
     LIMIT_UNLIMITED = "LIMIT_UNLIMITED"
     LIMIT_SCOPE_NOT_COMPARABLE = "LIMIT_SCOPE_NOT_COMPARABLE"
-    """Usage is aggregated at project level but the limit is per-user (or
-    otherwise not a project-level denominator). v5 divided anyway."""
+    """Usage is aggregated at project level while the limit is per-user (or
+    otherwise not a project-level denominator), so no ratio is published."""
 
     LIMIT_NOT_PRECISE = "LIMIT_NOT_PRECISE"
     RATIO_IMPLAUSIBLE = "RATIO_IMPLAUSIBLE"
-    """Ratio exceeded the plausibility ceiling. Almost always a collector bug,
-    not a genuine quota emergency -- v5 shipped these to the dashboard as fact."""
+    """Ratio exceeded the plausibility ceiling; withheld from analytical risk
+    views and surfaced in the data-quality panel for inspection."""
 
     USAGE_WITHOUT_LIMIT = "USAGE_WITHOUT_LIMIT"
     LIMIT_DISAGREES_WITH_METRIC = "LIMIT_DISAGREES_WITH_METRIC"
@@ -164,8 +164,8 @@ class UsageKey:
     """Identity of a usage series.
 
     Deliberately *not* the same type as :class:`QuotaKey`: usage has no
-    ``limit_name``, and conflating the two is precisely how v5 ended up
-    cross-producing usage against limits.
+    ``limit_name``, keeping raw usage series distinct from joined quota buckets
+    so usage is never cross-multiplied against unrelated limits.
     """
 
     project_id: str
@@ -227,9 +227,8 @@ class UsageSample:
 class DailyRollup:
     """One output row: the daily peak and latest usage for one quota bucket.
 
-    Deliberately a plain per-key record. v5's equivalent logic shared a single
-    mutable accumulator across every quota in a project, so one metric's peak
-    leaked onto every other metric's row.
+    Deliberately a plain per-key record so each quota bucket accumulates its
+    own peak and latest values without any shared mutable state across metrics.
     """
 
     key: QuotaKey

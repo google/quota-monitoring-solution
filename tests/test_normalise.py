@@ -134,8 +134,8 @@ class TestIsUnlimited:
         assert is_unlimited(INT64_MAX)
 
     def test_float64_rounded_int64_max(self):
-        # This is what the PromQL endpoint actually returns. v5 compared for
-        # equality against INT64_MAX and therefore missed this.
+        # The Monitoring PromQL endpoint returns INT64_MAX rounded to float64,
+        # so threshold comparison must match 9223372036854776000.0 as unlimited.
         assert is_unlimited(9223372036854776000.0)
 
     def test_negative_one_sentinel(self):

@@ -56,8 +56,9 @@ terraform/
 > API requests.
 
 Plus the IAM below. The dataset is created **without**
-`default_partition_expiration_ms`; v5 set it to one day, which silently deleted
-every partition older than 24h and is the reason historical peaks were empty.
+`default_partition_expiration_ms`; table-level 400-day partition retention is
+managed on `quota_daily` by the collector so 7-day and 30-day peak history is
+preserved.
 
 ## IAM model
 
@@ -123,6 +124,7 @@ terraform apply \
 cd ../..
 gcloud builds submit \
   --config cloudbuild.yaml \
+  --substitutions _REGION=REGION \
   --service-account projects/PROJECT/serviceAccounts/qms-build@PROJECT.iam.gserviceaccount.com \
   --gcs-source-staging-dir gs://PROJECT-qms-build-source/source \
   --region REGION .

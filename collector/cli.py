@@ -14,14 +14,13 @@
 
 """Command line entry point.
 
-Three subcommands:
+Four subcommands:
 
 ``collect``  -- daily run: gather usage + limits, roll up, write to BigQuery.
 ``backfill`` -- same, over a wider window, for first-time setup.
-``verify``   -- print the full derivation for a sample of quotas so a human can
-                reconcile them against the Cloud Console. This exists because
-                the previous generation of this tool published wrong numbers
-                confidently and nobody could tell where they came from.
+``verify``   -- print the full derivation for a sample of quotas so an operator
+                can reconcile reported ratios directly against Cloud Console.
+``views``    -- create or replace the six analytical BigQuery views.
 """
 
 from __future__ import annotations

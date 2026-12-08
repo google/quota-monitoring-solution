@@ -14,11 +14,9 @@
 
 """Resource-hierarchy discovery via Cloud Resource Manager v3.
 
-v5 used CRM **v1** ``projects.list`` with no filter, which returns every
-project the caller can see anywhere -- not the projects in the configured org
--- and silently ignored the ``folders`` configuration variable entirely.
-This module walks the actual tree so that org and folder rollups mean
-something.
+Walks the organization and folder tree explicitly via CRM v3 so only active
+projects under the configured organization or folders are collected and
+hierarchy rollups preserve accurate folder ancestry.
 """
 
 from __future__ import annotations

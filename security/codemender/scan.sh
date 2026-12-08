@@ -115,11 +115,18 @@ YAML
 
 mapfile -t FILES < <(
   for t in "${TARGETS[@]}"; do
-    if [[ -d "$t" ]]; then
-      find "$t" -type f \
-        \( -name '*.py' -o -name '*.tf' -o -name '*.sh' -o -name 'Dockerfile' \)
-    elif [[ -f "$t" ]]; then
-      echo "$t"
+    norm="$t"
+    while [[ "$norm" == ./* ]]; do norm="${norm#./}"; done
+    while [[ "$norm" == */ && "$norm" != "/" ]]; do norm="${norm%/}"; done
+    [[ -z "$norm" ]] && norm="."
+    case "$norm" in
+      legacy|legacy/*|*/legacy|*/legacy/*) continue ;;
+    esac
+    if [[ -d "$norm" ]]; then
+      find "$norm" \( -path 'legacy' -o -path '*/legacy' \) -prune -o -type f \
+        \( -name '*.py' -o -name '*.tf' -o -name '*.sh' -o -name 'Dockerfile' \) -print
+    elif [[ -f "$norm" ]]; then
+      echo "$norm"
     fi
   done | sort -u
 )

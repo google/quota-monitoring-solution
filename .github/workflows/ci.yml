@@ -92,6 +92,10 @@ jobs:
     name: IaC and container config (Trivy)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Exclude archived QMS v5 Terraform under legacy/ while keeping full
+      # CRITICAL/HIGH enforcement on active v6 Terraform and Dockerfile.
+      LEGACY_SKIP_DIRS: legacy
     permissions:
       contents: read
       security-events: write
@@ -105,6 +109,7 @@ jobs:
         with:
           scan-type: config
           scan-ref: .
+          skip-dirs: ${{ env.LEGACY_SKIP_DIRS }}
           format: sarif
           output: trivy-config.sarif
           severity: CRITICAL,HIGH
@@ -124,6 +129,7 @@ jobs:
         with:
           scan-type: config
           scan-ref: .
+          skip-dirs: ${{ env.LEGACY_SKIP_DIRS }}
           format: table
           severity: CRITICAL,HIGH
           exit-code: "1"

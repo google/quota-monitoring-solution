@@ -20,11 +20,10 @@ The dashboard never touches ``quota_daily`` directly. Two reasons:
   scan-and-group-by over the whole retention window. Expressing it once here
   means the UI issues a small, predictable query instead of re-deriving the
   same aggregate in five different handlers.
-* Correctness. Every one of these views filters on ``is_comparable``. The
-  single largest failure of the previous generation was publishing a ratio for
-  rows where the numerator and denominator were not measuring the same thing.
-  Making that filter a property of the view, rather than something each caller
-  remembers to add, is the difference between a bug and an impossibility.
+* Correctness. Every analytical view filters on ``is_comparable`` so ratios are
+  published only when numerator and denominator measure the same scope and
+  interval. Enforcing that filter in the view definition guarantees every
+  downstream caller inherits the same safeguard automatically.
 
 ``quota_quality`` is the deliberate exception: it exists precisely to show the
 rows the others exclude.
@@ -40,8 +39,8 @@ from ..bqnames import qualified
 
 _LOG = logging.getLogger(__name__)
 
-# A quota row's identity. Used as the PARTITION BY throughout. v5 grouped on
-# only three of these, which merged unrelated limits into one number.
+# Full 5-column quota row identity used as the PARTITION BY throughout so
+# distinct limits and locations for the same metric remain separate.
 _GRAIN = "project_id, service, quota_metric, limit_name, location"
 
 

@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Tests for the usage/limit join.
+"""Tests for the usage/limit join and per-bucket daily rollup isolation.
 
-The first test class is the regression guard for the defect that motivated
-this rewrite: in v5, one quota metric's peak could appear on every other quota
-metric's row in the same project.
+Verifies that per-bucket accumulators stay strictly isolated across metrics,
+days, and locations, and that non-comparable or mismatched-interval pairings
+never produce misleading ratios.
 """
 
 from __future__ import annotations
@@ -98,11 +98,10 @@ def empty_bundle(**kwargs):
 
 
 class TestNoCrossMetricLeakage:
-    """Regression guard for the v5 shared-accumulator defect.
+    """Verify per-bucket accumulator isolation across metrics, days, and locations.
 
-    v5 allocated its running-max map outside the per-time-series loop, so a
-    single large metric contaminated every other metric in the project. The
-    signature was several unrelated rows sharing one implausibly large peak.
+    Each (QuotaKey, date) slot must maintain independent peak state so a large
+    metric never contaminates unrelated metrics in the same project.
     """
 
     def test_large_metric_does_not_contaminate_small_ones(self):
@@ -225,8 +224,8 @@ class TestMultiLimitFanOut:
         assert row.peak_ratio is None
 
     def test_per_user_limit_is_not_divided_into_project_usage(self):
-        """The v5 cross-product bug. Project-aggregate usage over a per-user
-        limit is meaningless, so no ratio may be published."""
+        """Project-aggregate usage over a per-user limit is not comparable, so
+        no ratio may be published."""
         row = self._rows()["DefaultPerMinutePerUser"]
         assert DataQualityFlag.LIMIT_SCOPE_NOT_COMPARABLE in row.flags
         assert row.peak_ratio is None
@@ -242,8 +241,8 @@ class TestIntervalHandling:
         }
         bundle = empty_bundle(
             # 43,200 requests spread over a day is only 30/min -- well within
-            # a 100/min limit. v5 would have divided the daily total by the
-            # per-minute limit and reported 43,200%.
+            # a 100/min limit; ensure the per-minute peak (not the daily total)
+            # is compared against the per-minute limit.
             rate_daily_totals=[usage("svc.googleapis.com/reads", 43_200.0)],
             rate_minute_peaks=[usage("svc.googleapis.com/reads", 30.0)],
         )

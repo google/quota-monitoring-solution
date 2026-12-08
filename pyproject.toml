@@ -33,11 +33,15 @@ packages = ["collector"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# norecursedirs replaces pytest's defaults, so retain standard hidden and
+# build-artifact directories alongside legacy/.
+norecursedirs = [".*", "build", "dist", "*.egg", "_darcs", "CVS", "_build", "{arch}", "venv", "node_modules", "legacy"]
 addopts = "-q --doctest-modules --ignore=collector/sources"
 
 [tool.ruff]
 line-length = 96
 target-version = "py311"
+extend-exclude = ["legacy"]
 
 [tool.ruff.lint]
 # "S" is flake8-bandit, reimplemented natively by Ruff. Running it here costs

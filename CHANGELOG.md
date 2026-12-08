@@ -4,7 +4,7 @@
 
 ### ⚠ BREAKING CHANGES
 
-* Complete v6 architectural rewrite replacing the legacy v5 Java / Cloud Functions / Dataflow / Looker Studio stack with a single-image Python collector (`qms-collector` Cloud Run Job) and self-hosted FastAPI dashboard (`qms-dashboard` Cloud Run Service) backed by BigQuery and Direct Cloud Run IAP.
+* Introduces QMS v6: a single-image Python collector (`qms-collector` Cloud Run Job) and self-hosted FastAPI dashboard (`qms-dashboard` Cloud Run Service) backed by BigQuery and Direct Cloud Run IAP. The previous v5.x Java / Cloud Functions / Looker Studio implementation is preserved under `legacy/`.
 
 ### Features
 

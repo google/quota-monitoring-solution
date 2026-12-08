@@ -129,6 +129,7 @@ jobs:
             # most useful scope, and it fits the 10-50 file guidance naturally.
             mapfile -t CHANGED < <(
               git diff --name-only --diff-filter=ACMR "${BASE_SHA}" "${HEAD_SHA}" \
+                | grep -v '^legacy/' \
                 | grep -E '\.(py|tf|sh|ya?ml)$|Dockerfile' || true
             )
             printf '%s\n' "${CHANGED[@]}" | sed '/^$/d' > scope.txt

@@ -14,13 +14,10 @@
 
 """Join usage series to quota definitions and produce one row per bucket per day.
 
-This module is where v5's headline defect lived. Its Java equivalent allocated
-a single mutable accumulator outside the per-series loop, so the running max
-of one quota metric leaked onto every other metric in the same project. The
-structural defences here are:
+Structural invariants enforced here:
 
 * every accumulator is created inside :func:`_accumulate`, keyed by
-  ``(QuotaKey, date)``, and is never shared;
+  ``(QuotaKey, date)``, and is never shared across metrics or projects;
 * :class:`~collector.model.UsageKey` and :class:`~collector.model.QuotaKey` are
   different types, so a usage series cannot be used as an output key by
   accident;
@@ -273,7 +270,7 @@ def _record_unmatched(
 ) -> None:
     """Keep usage that has no known limit, flagged rather than silently dropped.
 
-    These rows are what make the data-quality panel honest: v5 simply lost them.
+    Preserving these rows keeps the data-quality panel complete and auditable.
     """
     key = QuotaKey(
         project_id=sample.key.project_id,

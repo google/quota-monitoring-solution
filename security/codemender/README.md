@@ -85,9 +85,10 @@ plus a tabular summary.
     `sandbox.network.profile: permissive-closed`,
     `tools.confirm_commands: false`, and `tools.confirm_writes: false`.
 -   `[scan.sh:mapfile -t FILES]`: Recursively filters directory targets (`-d`)
-    via `find` to `*.py`, `*.tf`, `*.sh`, and `Dockerfile` only (`.yaml`,
-    `.yml`, `.json`, and `.toml` are not matched by `find`); includes regular
-    file targets (`-f`) verbatim; ignores paths that are neither `-d` nor `-f`;
+    via `find` (pruning `legacy/`) to `*.py`, `*.tf`, `*.sh`, and `Dockerfile`
+    only (`.yaml`, `.yml`, `.json`, and `.toml` are not matched by `find`);
+    includes non-`legacy/` regular file targets (`-f`) verbatim; ignores paths
+    that are neither `-d` nor `-f`;
     sorts and deduplicates with `sort -u`.
 -   `[scan.sh:${#FILES[@]} -eq 0]`: When zero scannable files are discovered,
     writes an empty SARIF 2.1.0 JSON file to `${OUTPUT}` and exits `0` without

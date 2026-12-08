@@ -20,5 +20,8 @@ crash.*.log
 # Real variable files name a specific organisation and specific humans.
 *.tfvars
 !*.tfvars.example
+!legacy/terraform/example/terraform.tfvars
 
-
+# Archived legacy v5 build artifacts.
+legacy/**/target/
+legacy/terraform/example/*.zip

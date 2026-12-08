@@ -22,8 +22,8 @@ Everything here exists to answer one of three questions:
 3. Is this limit a legitimate denominator for the usage we measured?
    (``infer_scope``)
 
-v5 answered (1) with a four-entry regex denylist, never asked (2) beyond an
-exact-equality check against INT64_MAX, and never asked (3) at all.
+Each helper resolves these signals explicitly from Cloud Quotas metadata with
+documented fallbacks and threshold checks so provenance stays auditable.
 """
 
 from __future__ import annotations
@@ -38,9 +38,9 @@ from .model import (
     QuotaClass,
 )
 
-# Ratios above this are treated as evidence of a collector bug rather than a
-# genuine quota emergency. A real quota cannot be meaningfully exceeded by
-# 100x; v5 published such rows as fact.
+# Ratios above this ceiling are flagged as implausible and excluded from
+# analytical risk views so mismatched units or intervals cannot masquerade as a
+# genuine quota emergency.
 PLAUSIBILITY_CEILING = 2.0
 
 _UNIT_SECONDS = {
@@ -167,8 +167,8 @@ def is_unlimited(limit: float | None) -> bool:
     """Both circulating sentinels, tolerant of float64 rounding.
 
     The Monitoring PromQL endpoint returns INT64_MAX as 9223372036854776000,
-    so an equality test against 9223372036854775807 silently fails -- which is
-    how v5 divided by INT64_MAX and produced ratios of ~0.
+    so an exact equality check against 9223372036854775807 misses rounded
+    float64 sentinels; comparing against ``UNLIMITED_THRESHOLD`` handles both.
 
     >>> is_unlimited(9223372036854775807)
     True

@@ -14,11 +14,10 @@
 
 """Dashboard service.
 
-Replaces the Looker Studio report the previous generation depended on. That
-report had to be copied by hand, pointed at a data source by hand, and could
-not express the one thing this data needs -- a filter on whether a ratio is
-meaningful at all. Serving it ourselves costs one small Cloud Run service and
-makes the data-quality view possible.
+Self-hosted Cloud Run web console backed by precomputed BigQuery views.
+Serving the UI directly enables built-in comparability filtering, a dedicated
+Data Quality & Guardrails tab, and per-user row-level IAM scoping in one small
+scale-to-zero Cloud Run service.
 
 Read-only by default: it issues SELECTs against precomputed BigQuery views and
 performs no GCP writes unless ``QMS_ALERT_CREATION_ENABLED=true`` is explicitly

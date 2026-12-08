@@ -31,10 +31,9 @@ resource "google_bigquery_dataset" "quota" {
   friendly_name = "Quota monitoring"
   description   = "Daily quota usage, limits and derived ratios. Table and views are managed by the collector."
 
-  # Deliberately NOT setting default_partition_expiration_ms. The previous
-  # generation of this solution set it to one day, which made a 30-day peak
-  # arithmetically impossible while appearing to work. Retention belongs on the
-  # table, where the collector sets it to 400 days.
+  # Deliberately NOT setting default_partition_expiration_ms at the dataset
+  # level. Partition retention belongs on the quota_daily table, where the
+  # collector sets it to 400 days so 7-day and 30-day peak history is preserved.
 
   delete_contents_on_destroy = var.delete_dataset_contents_on_destroy
 
