@@ -13,12 +13,12 @@
 # limitations under the License.
 
 output "dashboard_url" {
-  description = "Dashboard endpoint. Requires an identity token; see proxy_command."
+  description = "Dashboard endpoint (opens directly in browser when iap_enabled = true; use proxy_command when iap_enabled = false)."
   value       = google_cloud_run_v2_service.dashboard.uri
 }
 
 output "proxy_command" {
-  description = "How a human actually opens the dashboard in a browser."
+  description = "Local identity-token tunnel for CLI access or when iap_enabled = false."
   value       = "gcloud run services proxy ${google_cloud_run_v2_service.dashboard.name} --region ${var.region} --project ${var.project_id}"
 }
 

@@ -49,8 +49,8 @@ Variable              | Type           | Required | Default              | Sourc
     -   `service_accounts` (`[main.tf:output.service_accounts]`)
 -   `terraform.tfvars.example` provides sample assignments for `project_id`,
     `organization_id`, `region`, `image`, `dashboard_invokers`,
-    `collection_schedule`, and `schedule_time_zone` (omitting `dataset_id`)
-    (`[terraform.tfvars.example:project_id]`).
+    `collection_schedule`, and `schedule_time_zone` (omitting `dataset_id` and
+    `enable_alert_creation`) (`[terraform.tfvars.example:project_id]`).
 
 ## Invariants
 

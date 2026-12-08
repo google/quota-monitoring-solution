@@ -33,15 +33,6 @@ terraform/
         the read-only org roles below. Org-level IAM is the one thing a project
         owner cannot do for itself.
 
-### On the corp network
-
-`registry.terraform.io` is blocked by the proxy (403). Use the internal mirror:
-
-```bash
-export TF_GOOGLE_USE_INTERNAL_REGISTRY=true
-terraform -chdir=terraform/example init
-```
-
 ## What this creates
 
 | Resource | Name |
@@ -82,23 +73,27 @@ Principal                        | Role                                      | S
 `qms-collector`                  | `roles/bigquery.jobUser`                  | project (no narrower scope exists)
 `qms-dashboard`                  | `roles/bigquery.dataViewer`               | **dataset** `quota_monitoring`
 `qms-dashboard`                  | `roles/bigquery.jobUser`                  | project (no narrower scope exists)
-`qms-dashboard`                  | `roles/cloudasset.viewer`                 | **organization** (Option B per-user row-level authz)
-`qms-dashboard`                  | `roles/iam.securityReviewer`              | **organization** (Option B per-user row-level authz)
-`qms-dashboard`                  | `roles/serviceusage.serviceUsageConsumer` | project (host project Cloud Asset API usage)
-`qms-build`                      | `roles/storage.objectViewer`              | **bucket** `…-qms-build-source`
-`qms-build`                      | `roles/artifactregistry.writer`           | **repository** `qms`
-`qms-build`                      | `roles/logging.logWriter`                 | project (no narrower scope exists)
-Cloud Run service agent          | `roles/artifactregistry.reader`           | **repository** `qms`
-`qms-scheduler`                  | `roles/run.invoker`                       | **job** `qms-collector`
-`var.dashboard_invokers`         | `roles/run.invoker`                       | **service** `qms-dashboard`
-IAP service agent (`gcp-sa-iap`) | `roles/run.invoker`                       | **service** `qms-dashboard` (when `var.iap_enabled = true`)
-`var.dashboard_invokers`         | `roles/iap.httpsResourceAccessor`         | **service** `qms-dashboard` (when `var.iap_enabled = true`)
+`qms-dashboard`                  | `roles/cloudasset.viewer`                    | **organization** (Option B per-user row-level authz)
+`qms-dashboard`                  | `roles/iam.securityReviewer`                 | **organization** (Option B per-user row-level authz)
+`qms-dashboard`                  | `roles/serviceusage.serviceUsageConsumer`    | project (host project Cloud Asset API usage)
+`qms-dashboard`                  | `roles/monitoring.alertPolicyEditor`         | **organization** (opt-in only when `var.enable_alert_creation = true`)
+`qms-dashboard`                  | `roles/monitoring.notificationChannelViewer` | **organization** (opt-in only when `var.enable_alert_creation = true`)
+`qms-build`                      | `roles/storage.objectViewer`                 | **bucket** `…-qms-build-source`
+`qms-build`                      | `roles/artifactregistry.writer`              | **repository** `qms`
+`qms-build`                      | `roles/logging.logWriter`                    | project (no narrower scope exists)
+Cloud Run service agent          | `roles/artifactregistry.reader`              | **repository** `qms`
+`qms-scheduler`                  | `roles/run.invoker`                          | **job** `qms-collector`
+`var.dashboard_invokers`         | `roles/run.invoker`                          | **service** `qms-dashboard`
+IAP service agent (`gcp-sa-iap`) | `roles/run.invoker`                          | **service** `qms-dashboard` (when `var.iap_enabled = true`)
+`var.dashboard_invokers`         | `roles/iap.httpsResourceAccessor`            | **service** `qms-dashboard` (when `var.iap_enabled = true`)
 
-Both the four collector org roles and the two dashboard org roles
-(`roles/cloudasset.viewer`, `roles/iam.securityReviewer` for Cloud Asset
-`analyzeIamPolicy` per-user project filtering) are strictly read-only. The
-collector never writes to any project it scans; its only write target is its own
-dataset, and the dashboard holds no write roles anywhere.
+By default (`enable_alert_creation = false`), both the four collector org roles
+and the two dashboard org roles (`roles/cloudasset.viewer`,
+`roles/iam.securityReviewer` for Cloud Asset `analyzeIamPolicy` per-user project
+filtering) are strictly read-only. The collector never writes to any project it
+scans (its only write target is its own dataset), and the dashboard holds no
+write roles anywhere unless you explicitly opt in to `enable_alert_creation =
+true`.
 
 `var.dashboard_invokers` has a validation block that **refuses** `allUsers` and
 `allAuthenticatedUsers`. The dashboard renders organization-wide quota posture
@@ -111,7 +106,6 @@ pushed without a repository. So the first deployment into a clean project is two
 applies:
 
 ```bash
-export TF_GOOGLE_USE_INTERNAL_REGISTRY=true
 cd terraform/example
 
 # Phase 1 -- APIs, repository, bucket, accounts.
@@ -151,7 +145,9 @@ with the project, region and bucket already substituted.
 `example/imports.tf` contains `import` blocks for the 16 resources that were
 created imperatively during the first deployment of this project. With that file
 in place, `terraform plan` should show **no destroys** and only the intended
-additions (the source bucket and the dataset-scoped IAM).
+additions (the source bucket, narrowed dataset/bucket/repository IAM, host API
+enablements, Recommender/CAI/IAP bindings, and conditionally
+`dashboard_alert_creator` if `enable_alert_creation = true`).
 
 It deliberately does **not** import four over-broad bindings that the module
 does not reproduce:
@@ -183,8 +179,11 @@ terraform output dashboard_url
 gcloud run jobs execute qms-collector --region REGION --wait
 ```
 
-The dashboard is IAM-gated with no public ingress path for unauthenticated
-callers, so reach it with:
+With Direct Cloud Run IAP enabled (`var.iap_enabled = true`, the default),
+authorized principals in `var.dashboard_invokers` can open `dashboard_url`
+directly in a browser using their Google corporate identity. When
+`var.iap_enabled = false` (or for CLI OIDC Bearer access), use the local proxy
+tunnel instead:
 
 ```bash
 terraform output -raw proxy_command   # gcloud run services proxy …

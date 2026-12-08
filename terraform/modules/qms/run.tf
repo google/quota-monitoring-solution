@@ -79,15 +79,11 @@ resource "google_cloud_run_v2_service" "dashboard" {
 
   deletion_protection = false
 
-  # Access is controlled by IAM (see google_cloud_run_v2_service_iam_member in
-  # iam.tf), not by network position. Ingress stays open because the supported
-  # access path -- `gcloud run services proxy` -- reaches the service over the
-  # public endpoint with an identity token attached. Restricting ingress here
-  # would break that without adding protection: an unauthenticated request is
-  # already rejected.
-  #
-  # When IAP and an external load balancer land, this becomes
-  # INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER.
+  # Access is controlled by Direct Cloud Run IAP (when var.iap_enabled = true)
+  # and Cloud Run IAM (see iam.tf), not by network position. Ingress stays open
+  # so IAP browser requests and `gcloud run services proxy` identity-token calls
+  # can reach the Cloud Run endpoint; unauthenticated requests are rejected at
+  # Google's edge.
   ingress = "INGRESS_TRAFFIC_ALL"
 
   template {

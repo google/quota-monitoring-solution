@@ -40,7 +40,7 @@ Google Cloud enforces [quotas](https://cloud.google.com/docs/quota) on resource 
 
 ### Key Capabilities in v6
 
-* **Accurate Quota Utilization Semantics**: Normalizes rate-quota consumption (`serviceruntime.googleapis.com/quota/rate/net_usage`) to the exact enforcement interval (`refreshInterval`: per-second such as Cloud Storage egress bandwidth `storage.googleapis.com/google_egress_bandwidth` and `internet_egress_bandwidth`, per-minute, per-100-seconds, or per-day on `US/Pacific` boundaries) and joins usage to authoritative limits via `QuotaInfo.quotaId ≡ limit_name` from the **Cloud Quotas API** (`cloudquotas.googleapis.com`).
+* **Accurate Quota Utilization Semantics**: Normalizes rate-quota consumption (`serviceruntime.googleapis.com/quota/rate/net_usage`) to the exact enforcement interval (`refreshInterval`: per-second such as Cloud Storage egress bandwidth `storage.googleapis.com/google_egress_bandwidth` and `internet_egress_bandwidth`, per-minute, per-100-seconds, or per-day — queried on UTC midnight windows and tagged with `window_boundary="US/Pacific"`) and joins usage to authoritative limits via `QuotaInfo.quotaId ≡ limit_name` from the **Cloud Quotas API** (`cloudquotas.googleapis.com`).
 * **Compute Engine Generation 1 & Generation 2 Custom-Dimension Family Quotas**: Full support for both dedicated family metrics (`n2_cpus`, `c3_cpus`, `nvidia_l4_gpus`, `gpus_all_regions`, etc. on `monitored_resource="consumer_quota"`) and **Generation 2 custom-dimension family quotas** (`compute.googleapis.com/cpus_per_vm_family/<VM_FAMILY>`, `compute.googleapis.com/gpus_per_gpu_family/<GPU_FAMILY>`, `compute.googleapis.com/local_ssd_total_storage_per_vm_family/<VM_FAMILY>`, `compute.googleapis.com/tpus_per_tpu_family/<TPU_FAMILY>` emitted on `monitored_resource="compute.googleapis.com/Location"` with `vm_family` / `gpu_family` / `tpu_family` labels), resolving per-family regional limits using 4-tier `dimensionsInfos` specificity precedence (`location + family` > `family default` > `location default` > `global default`).
 * **Comparability Guardrails**: Automatically detects and withholds non-comparable pairings (such as project-aggregate usage vs. per-user limits `dimensions: ["user"]`) and normalizes unlimited quota sentinels (`9223372036854775807` and `-1`), surfacing full telemetry in a dedicated **Data Quality & Guardrails** tab.
 * **7-Day & 30-Day Peak Tracking**: Stores daily peak and current usage in a partitioned, clustered BigQuery table (`quota_daily`, 400-day retention) backed by six precomputed BigQuery views (`quota_latest`, `quota_peaks`, `quota_risk`, `quota_movers`, `quota_hierarchy`, `quota_quality`).
@@ -48,8 +48,8 @@ Google Cloud enforces [quotas](https://cloud.google.com/docs/quota) on resource 
 * **Self-Hosted Cloud Console UI (`qms-dashboard`)**: Fast, zero-dependency Cloud Console design featuring cascading searchable dropdowns (`Project`, `Service`, `Quota Metric`), instant threshold filters (`All`, `>= 50%`, `>= 80%`, `>= 90%`, `Recommended`), a 30-day interactive trend drawer, **7d Movers**, and **Org & Folder Hierarchy** rollups (including read-only **Quota Adjuster** status and **Recommended** quota counts per project).
 * **Direct Cloud Run IAP + Per-User IAM Scoping**: Authenticates users at Google's edge via Direct Cloud Run IAP (no External Load Balancer required) and dynamically filters dashboard data to the exact Organization, Folder, or Project scopes where the logged-in user holds `roles/cloudquotas.viewer` (or `cloudquotas.quotaInfos.list`).
 * **Selective, High-Signal Per-Quota Alerting (No Blanket Alert Fatigue)**:
-  * **Opt-In 1-Click Cloud Monitoring Alert Creation & GA CLI Fallback**: Because many quotas are intentionally capped by design (and some do not allow Quota Increase Requests), blanket alerting on every quota creates high noise-to-signal fatigue. Instead, every quota across the Risk table, 7d Movers, and Alerts Bell provides an **Alert** action opening the detail drawer with threshold presets (`50%`, `70%`, `80%`, `90%`, `95%`), Unlimited / Fixed Limit / Quota Adjuster guardrails, a server-generated PromQL condition, and a ready-to-run GA `gcloud monitoring policies create` CLI command. Deployments stay strictly read-only by default (`enable_alert_creation = false`); opting in (`enable_alert_creation = true`) enables 1-click create-only Cloud Monitoring alert policy creation (with existing Notification Channel picker, duplicate-policy guard, stale-limit drift detection, and lazy Alerts Bell coverage badges) gated per project on the signed-in caller holding `monitoring.alertPolicies.create`.
-  * **In-Browser Alert Bell & Desktop Push Notifications**: Alerts badge (`>= 80%`) in the top Console header with native Web Push notifications, reliable drill-down across 500+ projects via `GET /api/quota`, and lazy `"Alerted"` coverage badges when alert creation is enabled.
+  * **Opt-In 1-Click Cloud Monitoring Alert Creation & GA CLI Fallback**: Because many quotas are intentionally capped by design (and some do not allow Quota Increase Requests), blanket alerting on every quota creates high noise-to-signal fatigue. Instead, every quota across the Risk table, 7d Movers, and Alerts Bell renders a semantic **`Set Up`** button (hydrating asynchronously via `GET /api/alerts/policies` to green **`Exists ↗`** or muted **`Exists (Off) ↗`** links pointing directly to existing Cloud Monitoring policies when alert creation is enabled). Clicking **`Set Up`** opens the detail drawer with threshold presets (`50%`, `70%`, `80%`, `90%`, `95%`), Unlimited / Fixed Limit / Quota Adjuster guardrails, a server-generated PromQL condition, and a ready-to-run GA `gcloud monitoring policies create` CLI command. Deployments stay strictly read-only by default (`enable_alert_creation = false`); opting in (`enable_alert_creation = true`) enables 1-click create-only Cloud Monitoring alert policy creation (with existing Notification Channel picker, duplicate-policy guard, stale-limit drift detection, and live cross-surface status sync) gated per project on the signed-in caller holding `monitoring.alertPolicies.create`.
+  * **In-Browser Alert Bell & Desktop Push Notifications**: Alerts badge (`>= 80%`) in the top Console header with native Web Push notifications, reliable drill-down across 500+ projects via `GET /api/quota`, and synchronized **`Exists ↗` / `Exists (Off) ↗` / `Set Up`** coverage pills via `GET /api/alerts/coverage` when alert creation is enabled.
   * **Structured Collector Summary & Optional Webhook**: Emits a structured `QMS_QUOTA_THRESHOLD_SUMMARY` JSON event to Cloud Logging after each run and supports an optional Slack or Google Chat incoming webhook (`QMS_ALERT_WEBHOOK_URL`).
 
 ---
@@ -60,7 +60,7 @@ Google Cloud enforces [quotas](https://cloud.google.com/docs/quota) on resource 
 
 One container image (`Dockerfile`) powers two serverless Cloud Run workloads in a single host project:
 
-1. **`qms-collector` (Cloud Run Job)**: Triggered daily by **Cloud Scheduler** (`qms-daily-collect`). Walks active projects across the organization (`HierarchySource`), queries Cloud Monitoring PromQL (`MonitoringSource`) concurrently across a bounded worker pool (`QMS_COLLECTOR_WORKERS=8`), fetches authoritative quota definitions and Quota Adjuster settings from the Cloud Quotas API (`CloudQuotasSource`) using a thread-safe token-bucket rate limiter (`14 RPS` / `840 RPM`, staying safely below the host project's `1,200 RPM` `ReadRequestsPerMinute` quota with exponential backoff on `HTTP 429`/`5xx`), normalizes daily peaks, and loads rows into BigQuery (`BigQuerySink`) via free batch load jobs.
+1. **`qms-collector` (Cloud Run Job)**: Triggered daily by **Cloud Scheduler** (`qms-daily-collect`). Walks active projects across the organization (`HierarchySource`), queries Cloud Monitoring PromQL (`MonitoringSource`) concurrently across a bounded worker pool (`QMS_COLLECTOR_WORKERS=8`), fetches authoritative quota definitions and Quota Adjuster settings from the Cloud Quotas API (`CloudQuotasSource`) and Active Assist Service Limit insights from the Recommender API (`RecommenderSource`) using thread-safe token-bucket rate limiters (`14 RPS` / `840 RPM`, staying safely below the host project's `1,200 RPM` `ReadRequestsPerMinute` quota with exponential backoff on `HTTP 429`/`5xx`), normalizes daily peaks, and loads rows into BigQuery (`BigQuerySink`) via free batch load jobs.
 2. **`qms-dashboard` (Cloud Run Service)**: Read-only by default FastAPI service (`min_instance_count = 0`, `512 MiB` RAM) behind **Direct Cloud Run IAP**, with opt-in create-only Cloud Monitoring alert policy creation (`enable_alert_creation = true` / `QMS_ALERT_CREATION_ENABLED=true`):
    * **Partition-Pruned Precomputed Views**: All six BigQuery views (`quota_latest`, `quota_peaks`, `quota_risk`, `quota_movers`, `quota_hierarchy`, `quota_quality`) enforce `usage_date_utc` partition pruning (`30–35` days) so refreshes scan only active partitions rather than the full 400-day retention window.
    * **Uncapped Facet Catalog + Bounded Memory (`QMS_RISK_CACHE_LIMIT=15000`)**: Populates the **Project**, **Service**, and **Quota Metric** searchable dropdowns from a complete `(project_id, service, quota_metric)` facet index across all 100–500+ projects while capping DOM rendering at 500 rows and dynamically fetching filtered slices via `GET /api/risk`.
@@ -92,14 +92,15 @@ collector/            # Python package for quota collection, normalization, and 
   sources/            #   monitoring.py (PromQL + retry), cloud_quotas.py (14 RPS limiter + retry), recommender.py, hierarchy.py
   sinks/              #   bigquery.py (batch load jobs), views.py (6 partition-pruned SQL views)
   alerts.py           #   Zero-config threshold evaluation, webhook digest, canonical PromQL & AlertPolicy v3 builder
+  bqnames.py          #   Strict BigQuery project/dataset/table/view identifier validation
   model.py            #   Immutable domain types and comparability flags
   normalise.py        #   Enforcement interval and unlimited-sentinel normalization
-  rollup.py           #   Daily peak/current rollup across UTC and US/Pacific boundaries
+  rollup.py           #   Daily peak/current rollup across UTC windows (tagging daily quotas with US/Pacific boundary)
   cli.py              #   Parallel CLI entry point: `collect` | `backfill` | `verify` | `views`
 dashboard/            # Self-hosted FastAPI + Jinja2 Cloud Console UI
   app.py              #   Core HTTP routes, health checks, /api/risk, /api/alerts, and static assets
   deps.py             #   Shared FastAPI dependencies (authn, CSRF, repo, config flags, quota serializers)
-  alert_routes.py     #   Alert Builder API router (/api/quota, /api/alerts/context, /api/alerts/coverage, POST /api/alerts/policies)
+  alert_routes.py     #   Alert Builder API router (/api/quota, /api/alerts/context, /api/alerts/coverage, GET/POST /api/alerts/policies)
   monitoring_alerts.py#   Cloud Monitoring v3 REST adapter (secret-redacted channels, fail-closed pagination, duplicate-guarded create)
   gcp_http.py         #   Shared Google ADC AuthorizedSession factory for authz and Cloud Monitoring clients
   csrf.py             #   Fail-closed browser CSRF validation for mutating IAP/dev requests
@@ -107,6 +108,8 @@ dashboard/            # Self-hosted FastAPI + Jinja2 Cloud Console UI
   queries.py          #   Concurrent BigQuery view reader with uncapped facet index, find_quota, & bounded LRU SWR cache
   static/             #   QMS logo, browser favicons, and modular Alert Builder JS/CSS (alerts.js, alerts.css)
   templates/          #   base.html and index.html (Risk, Movers, Hierarchy, Quality, Drawer)
+scripts/              # Operational migration helpers (`revoke-legacy-iam.sh`)
+security/             # Security tooling (`codemender/scan.sh` deep-scan wrapper)
 terraform/            # Terraform >= 1.5 / google provider ~> 8.0
   modules/qms/        #   Reusable QMS module (Cloud Run Job + Service, BigQuery, Scheduler, IAM)
   example/            #   Example root module
@@ -124,7 +127,7 @@ tests/                # Golden-file and unit test suite (pytest)
 
 ### Global Invariants
 
-- **Authoritative Limit & Interval Normalization**: Usage-to-limit joins pair Cloud Monitoring PromQL samples against Cloud Quotas `QuotaInfo.quotaId` (`limit_name`) via `collector/rollup.py` and `collector/normalise.py`; per-day rate quotas (`86400s`) use `US/Pacific` window boundaries, custom-dimension Compute Engine family quotas expand via 4-tier specificity (`empty < location < family < location+family`), and rows flagged with `{LIMIT_MISSING, LIMIT_NON_POSITIVE, LIMIT_UNLIMITED, LIMIT_SCOPE_NOT_COMPARABLE, UNKNOWN_INTERVAL, USAGE_WITHOUT_LIMIT}` return `ratio = None` and are excluded from analytical risk views.
+- **Authoritative Limit & Interval Normalization**: Usage-to-limit joins pair Cloud Monitoring PromQL samples against Cloud Quotas `QuotaInfo.quotaId` (`limit_name`) via `collector/rollup.py` and `collector/normalise.py`; per-day rate quotas (`86400s`) are queried on UTC midnight windows and tagged with `window_boundary="US/Pacific"`, custom-dimension Compute Engine family quotas expand via 4-tier specificity (`empty < location < family < location+family`), and rows flagged with `{LIMIT_MISSING, LIMIT_NON_POSITIVE, LIMIT_UNLIMITED, LIMIT_SCOPE_NOT_COMPARABLE, UNKNOWN_INTERVAL, USAGE_WITHOUT_LIMIT}` return `ratio = None` and are excluded from analytical risk views.
 - **BigQuery Identifier Validation & Additive Schema Evolution**: All BigQuery project, dataset, table, and view identifiers are validated through `collector/bqnames.py` (`validate_project`, `validate_name`, `qualified`) before SQL interpolation, while all filter/date values are passed as typed BigQuery query parameters; `BigQuerySink.ensure_table()` evolves `quota_daily` additively only and relies on `delete_days()` before `write()` (`WRITE_APPEND`) for partition idempotency, while analytical views enforce 30–35 day `usage_date_utc` partition pruning over the 5-column grain `(project_id, service, quota_metric, limit_name, location)`.
 - **Strict Workload Isolation & Fail-Closed Authorization**: Terraform provisions four isolated service accounts (`qms-collector`, `qms-dashboard`, `qms-build`, `qms-scheduler`) with narrow additive `*_iam_member` grants, refuses `allUsers`/`allAuthenticatedUsers` on `dashboard_invokers`, and defaults `enable_alert_creation` to `false` (zero org-level write IAM bindings). The dashboard enforces cryptographic JWT authentication (`x-goog-iap-jwt-assertion` or Google OIDC Bearer token; local dev bypass allowed only when `QMS_AUTHZ_MODE == "dev"` and `K_SERVICE` is unset), fails closed on per-scope IAM lookup errors, restricts every data route to `allowed_projects`, and gates opt-in Cloud Monitoring alert creation (`POST /api/alerts/policies`) and Notification Channel listing (`GET /api/alerts/context`) on per-project `monitoring.alertPolicies.create` (`max_stale_ttl=0`) plus fail-closed browser CSRF checks (`X-QMS-Requested-With: fetch`).
 - **Two-Phase Bootstrap & Shared Container Image**: `qms-collector` and `qms-dashboard` run from the same container image (`Dockerfile`), which must exist in Artifact Registry prior to Cloud Run provisioning; BigQuery datasets are co-located in `var.region`, leave `default_partition_expiration_ms` unset (table-level 400-day retention is managed by the collector), and default `delete_dataset_contents_on_destroy` to `false`.
@@ -401,11 +404,11 @@ gcloud run jobs execute qms-collector \
 gcloud run jobs execute qms-collector \
   --project="$PROJECT_ID" \
   --region="$REGION" \
-  --args="-m,collector.cli,--days,30,collect" \
+  --args="-m,collector.cli,--days,30,backfill" \
   --wait
 ```
 
-*(After this initial 30-day backfill, Cloud Scheduler will automatically run the default 7-day rolling collection every night at `02:30`.)*
+*(After this initial 30-day backfill, Cloud Scheduler will automatically run the default 2-day rolling `collect` window every night at `02:30`.)*
 
 ---
 
@@ -491,14 +494,14 @@ QMS v6 is designed to run at minimal operational cost by combining scale-to-zero
 * **Cloud Run Service (`qms-dashboard`)**: `1 vCPU`, `512 MiB` memory with `min_instance_count = 0` (scales to zero when idle). Client-side filtering/sorting and a 5-minute Stale-While-Revalidate (SWR) in-memory cache minimize active CPU time.
 * **BigQuery (`quota_monitoring`)**:
   * **Ingestion**: Uses batch load jobs (`load_table_from_json`), which are **$0.00 (free)**.
-  * **Storage**: Partitioned by `usage_date_utc` and clustered by `(project_id, service, quota_metric)` with 400-day retention (\~1.4 GB logical storage for 100 projects; partitions older than 90 days automatically drop to Long-Term Storage pricing).
+  * **Storage**: Partitioned by `usage_date_utc` and clustered by `(project_id, service, quota_metric, limit_name)` with 400-day retention (\~1.4 GB logical storage for 100 projects; partitions older than 90 days automatically drop to Long-Term Storage pricing).
   * **Queries**: Views (`quota_latest`, `quota_peaks`, `quota_movers`) prune `quota_daily` to the most recent 30–35 partitions, and the dashboard caches view snapshots in memory for 5 minutes rather than issuing per-click queries.
-* **Cloud Monitoring, Cloud Quotas, Cloud Asset & CRM APIs**: Cloud Quotas, Cloud Asset Inventory, and Cloud Resource Manager API calls are free; Cloud Monitoring API reads (`query_range` on GCP `serviceruntime` quota metrics) include 1,000,000 free API read calls/month per billing account ($0.01 per 1,000 calls thereafter).
+* **Cloud Monitoring, Cloud Quotas, Recommender, Cloud Asset & CRM APIs**: Cloud Quotas, Recommender, Cloud Asset Inventory, and Cloud Resource Manager API calls are free; Cloud Monitoring API reads (`query_range` on GCP `serviceruntime` quota metrics) include 1,000,000 free API read calls/month per billing account ($0.01 per 1,000 calls thereafter).
 * **Direct Cloud Run IAP, Cloud Scheduler & Artifact Registry**: Direct Cloud Run IAP has no hourly load-balancer fee; Cloud Scheduler is $0.10/month for the single daily cron job; Artifact Registry stores one \~180 MB container image (\~$0.02/month).
 
 ### 6.2 Estimated Monthly Cost & Scaling by Project Count
 
-Because `QuotaInfo` limit definitions are cached per GCP service (`O(distinct services)` rather than `O(projects × services)`), `quota_daily` views are partition-pruned, and the dashboard serves cached view snapshots in memory, total cost scales gently as the number of monitored projects grows:
+Because `QuotaInfo` limit definitions are cached per `(container, service)` pair with 14 RPS token-bucket rate limiting and exponential backoff, `quota_daily` views are partition-pruned, and the dashboard serves cached view snapshots in memory, total cost scales gently as the number of monitored projects grows:
 
 | Monitored Projects | Daily Collector Runtime | Cloud Run (`qms-collector` + `qms-dashboard`) | BigQuery (Storage + Pruned View Queries) | Monitoring API, Scheduler & Artifact Registry | **Estimated Total Monthly Cost (Gross List Price)** |
 | --- | --- | ---: | ---: | ---: | ---: |

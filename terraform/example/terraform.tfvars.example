@@ -8,9 +8,10 @@ region          = "asia-south1"
 
 image = "asia-south1-docker.pkg.dev/my-project/qms/qms:v6"
 
-# Principals allowed to open the dashboard. Cloud Run IAM only -- the variable
-# validation in the module refuses allUsers / allAuthenticatedUsers, because the
-# dashboard renders organisation-wide quota posture.
+# Principals allowed to open the dashboard via Direct Cloud Run IAP
+# (roles/iap.httpsResourceAccessor) and Cloud Run IAM (roles/run.invoker).
+# The module's variable validation refuses allUsers / allAuthenticatedUsers,
+# because the dashboard renders organisation-wide quota posture.
 dashboard_invokers = [
   "group:quota-viewers@example.com",
 ]

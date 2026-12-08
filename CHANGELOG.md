@@ -1,5 +1,18 @@
 # Changelog
 
+## [6.0.0] (Unreleased)
+
+### ⚠ BREAKING CHANGES
+
+* Complete v6 architectural rewrite replacing the legacy v5 Java / Cloud Functions / Dataflow / Looker Studio stack with a single-image Python collector (`qms-collector` Cloud Run Job) and self-hosted FastAPI dashboard (`qms-dashboard` Cloud Run Service) backed by BigQuery and Direct Cloud Run IAP.
+
+### Features
+
+* **Collector**: Authoritative limit and enforcement-interval normalization via Cloud Quotas API + Cloud Monitoring PromQL, Generation 1 & Generation 2 custom-dimension Compute Engine family quotas (`vm_family`, `gpu_family`, `tpu_family`), Active Assist Service Limit Recommender ingestion, comparability guardrails, and 6 partition-pruned BigQuery views over a 400-day `quota_daily` table.
+* **Dashboard**: Self-hosted Cloud Console UI behind Direct Cloud Run IAP with per-user IAM authorization via Cloud Asset Inventory / CRM (including nested folder ancestry), searchable cascading filters, 35-day interactive trend charts, 7d Movers, Org & Folder Hierarchy rollups with Quota Adjuster visibility, and a Data Quality & Guardrails inspector.
+* **Opt-In Alerting**: Semantic per-row and Alerts Bell status hydration (`Set Up` / `Exists ↗` / `Exists (Off) ↗`), server-generated PromQL and GA `gcloud monitoring policies create` CLI export, and opt-in 1-click create-only Cloud Monitoring alert policy provisioning (`enable_alert_creation = true`) gated on per-project `monitoring.alertPolicies.create` and fail-closed browser CSRF checks.
+* **Infrastructure & Security**: Least-privilege Terraform module (`terraform/modules/qms`, `hashicorp/google ~> 8.0`) with four isolated service accounts, Cloud Build configuration, `SECURITY.md`, and CI security gates (Ruff/Bandit, CodeQL, OSV-Scanner, Trivy, Zizmor, OpenSSF Scorecard, and opt-in CodeMender).
+
 ## [5.1.0](https://github.com/google/quota-monitoring-solution/compare/v5.0.2...v5.1.0) (2023-09-21)
 
 

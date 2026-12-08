@@ -163,7 +163,9 @@ Variable                             | Type           | Required | Default      
     identity token), `min_instance_count = 0`,
     `max_instance_count = var.dashboard_max_instances`, `cpu = "1"`,
     `memory = "512Mi"`, `QMS_AUTHZ_MODE = "enforced"`, and startup/liveness
-    probes on `/healthz` which must never query BigQuery
+    probes on `/healthz` (`startup_probe`: `initial_delay_seconds = 5`,
+    `period_seconds = 5`, `failure_threshold = 6`; `liveness_probe`:
+    `period_seconds = 30`), which must never query BigQuery
     (`[run.tf:google_cloud_run_v2_service.dashboard]`).
 -   **Scheduler Ordering & Retry Policy**: `qms-daily-collect` sets
     `retry_count = 1` (relying on collector partition-replacement idempotency)

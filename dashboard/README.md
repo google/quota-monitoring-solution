@@ -155,10 +155,11 @@ scoped to the caller's authorized viewer projects.
     -   `[csrf.py:verify_write_csrf]`: Fail-closed CSRF verifier exempting only
         `caller.auth_source == "bearer"`; requires exact
         `X-QMS-Requested-With: fetch`, rejects `Sec-Fetch-Site !=
-        "same-origin"`, rejects `Origin: null`, malformed URLs, path/query
-        components, and URL userinfo with HTTP 403, and compares normalized
-        `Origin` against Cloud Run `Host` + first `X-Forwarded-Proto` token
-        (ignoring spoofable `X-Forwarded-Host`).
+        "same-origin"`, rejects `Origin: null`, malformed URLs, non-root
+        path/query/fragment components (permitting only `""` or `"/"`), and URL
+        userinfo with HTTP 403, and compares normalized `Origin` against Cloud
+        Run `Host` + first `X-Forwarded-Proto` token (ignoring spoofable
+        `X-Forwarded-Host`).
 -   **Authentication & Authorization (`authz.py`)**
     -   `[authz.py:UnauthenticatedError]`: Exception raised on missing or
         invalid caller credentials.
@@ -290,8 +291,9 @@ scoped to the caller's authorized viewer projects.
 -   **Probe & Schema Boundaries**: OpenAPI docs and ReDoc are disabled
     (`[app.py:app]`). `/livez` and `/healthz` are unauthenticated and never
     touch BigQuery (`[app.py:healthz]`); `/readyz` is unauthenticated and
-    returns HTTP 503 with the exception string if `repo().freshness()` fails
-    (`[app.py:readyz]`).
+    returns HTTP 503 with static `{"status": "degraded", "error":
+    "warehouse_unavailable"}` (logging exception details server-side) if
+    `repo().freshness()` fails (`[app.py:readyz]`).
 -   **Caller Authentication, CSRF & Data Scoping**: Every user-facing route
     (`/`, `/api/risk`, `/api/alerts`, `/api/quota`, `/api/alerts/context`,
     `/api/alerts/coverage`, `/api/alerts/policies`, `/api/history`,
@@ -300,7 +302,10 @@ scoped to the caller's authorized viewer projects.
     `[authz.py:UnauthenticatedError]` to HTTP 401. All view-backed routes
     resolve `[authz.py:AuthzContext]` via `[deps.py:resolve_authz]` (warming
     caches, retaining `targets_by_id`) and pass
-    `allowed_projects=authz_ctx.allowed_projects` to `[queries.py:Repository]`.
+    `allowed_projects=authz_ctx.allowed_projects` to `[queries.py:Repository]`
+    (except `[app.py:history]`, which checks `project_id not in
+    authz_ctx.allowed_projects` directly in the handler and raises HTTP 403
+    before calling `r.history(...)`).
     Mutating routes (`POST /api/refresh`, `POST /api/alerts/policies`) enforce
     `[deps.py:require_write_csrf]` (`[csrf.py:verify_write_csrf]`) declaratively
     via FastAPI `Depends(...)` for all non-`bearer` callers (`iap`, `dev`, or
@@ -321,15 +326,23 @@ scoped to the caller's authorized viewer projects.
     (`[deps.py:extract_alerts]`). Query/authz exceptions inside `index`'s `try`
     block render `index.html` with `error=str(exc)` and empty data collections
     instead of HTTP 500 (`[app.py:index]`), while `/api/risk`, `/api/alerts`,
-    `/api/history`, and `/api/quality/{flag}` convert repository exceptions to
-    HTTP 502.
+    `/api/history`, and `/api/quality/{flag}` convert repository exceptions
+    raised after `_resolve_authz` to HTTP 502 (BigQuery failures during
+    `_resolve_authz` / `resolve_authz` itself propagate outside the route
+    `try...except` block).
 -   **Formatting & Template Contracts**: `[deps.py:pct]` formats `None` as `"—"`
     and ratios as `f"{value * 100:.1f}%"`; `[deps.py:num]` formats `None` as
-    `"—"` and values `>= 1e18` as `"Unlimited"`. `[deps.py:serialise_risk_row]`
-    computes `is_unlimited` via `collector.alerts.is_unlimited_limit` and
-    defaults missing `location` to `"global"`, `quota_class` to `"RATE"`, and
-    `interval_seconds` to `60`. `[templates/index.html:pct_meter]` clamps bar
-    widths to `[0, 100]` and omits the bar track when `ratio` is `None`.
+    `"—"` and values `>= 1e18` as `"Unlimited"`. `[deps.py:serialise_quota_metadata]`
+    and `[deps.py:serialise_risk_row]` compute canonical `qms_quota_key` and
+    `is_unlimited` via `collector.alerts`, default missing `location` to
+    `"global"`, `quota_class` to `"RATE"`, and `interval_seconds` to `60`,
+    normalize tri-state metadata (`adjuster` to `"ENABLED"|"DISABLED"|"UNKNOWN"`,
+    `is_auto_adjustable` and `allows_quota_increase_request` to
+    `"TRUE"|"FALSE"|"UNKNOWN"`), coerce `has_active_recommendation` strictly via
+    `is True`, and attach formatted display fields (`limit_fmt`, `peak7_fmt`,
+    `pct7_fmt`, `sev7`, `pct30_fmt`, `sev30`). `[templates/index.html:pct_meter]`
+    clamps bar widths to `[0, 100]` and omits the bar track when `ratio` is
+    `None`.
 -   **Authentication Precedence & JWT Validation**:
     `[authz.py:authenticate_request]` evaluates credentials in strict order: (1)
     `x-goog-iap-jwt-assertion` via `[authz.py:verify_iap_jwt]` (verifying
@@ -414,8 +427,10 @@ scoped to the caller's authorized viewer projects.
     BigQuery slices (`[queries.py:Repository._all_facets]`,
     `[queries.py:Repository.risk]`). When `allowed_projects` is not `None`,
     `history()` raises `PermissionError` before querying if `project_id` is
-    excluded, `risk()` overflow short-circuits to `[]`, and view results are
-    filtered in memory (`freshness()` and `known_projects()` remain unscoped).
+    excluded, `risk()` overflow short-circuits to `[]` when a non-empty
+    `project_id` is excluded (unscoped-project filters still query BigQuery and
+    filter in memory), and view results are filtered in memory (`freshness()`
+    and `known_projects()` remain unscoped).
     Process-global `[queries.py:_cache]` keys do not include `project`,
     `dataset`, `allowed_projects`, or `min_ratio`; SWR returns stale values
     while queuing at most one `_background_refresh` on `[queries.py:_POOL]`
@@ -440,13 +455,16 @@ scoped to the caller's authorized viewer projects.
     `authz.py`, and `alert_routes.py` reads `os.environ` (`QMS_PROJECT`,
     `QMS_DATASET`, `QMS_BQ_LOCATION`, `QMS_CACHE_TTL`, `QMS_RISK_CACHE_LIMIT`,
     `QMS_MAX_BQ_CACHE_ENTRIES`, `QMS_AUTHZ_CACHE_TTL`,
-    `QMS_AUTHZ_MAX_STALE_TTL`, `QMS_WRITE_AUTHZ_CACHE_TTL`,
-    `QMS_MAX_AUTHZ_CACHE_ENTRIES`, `QMS_MAX_CRM_FALLBACK_PROJECTS`), raising
-    `ValueError` if integer variables are non-numeric, and allocates
-    module-global thread pools (6 workers for BigQuery queries, 4 workers for
-    authz SWR refreshes, 8 workers for per-project IAM fallback checks, and 15
-    workers for shared Alerts Bell coverage and table-row status lookups) and
-    bounded LRU caches.
+    `QMS_AUTHZ_MAX_STALE_TTL`, `QMS_MAX_AUTHZ_CACHE_ENTRIES`,
+    `QMS_MAX_CRM_FALLBACK_PROJECTS`), raising `ValueError` if integer variables
+    are non-numeric, and allocates module-global thread pools (6 workers for
+    BigQuery queries, 4 workers for authz SWR refreshes, 8 workers for
+    per-project IAM fallback checks, and 15 workers for shared Alerts Bell
+    coverage and table-row status lookups) and bounded LRU caches.
+    `QMS_WRITE_AUTHZ_CACHE_TTL` is read lazily on first
+    `alert_writer_authorizer()` initialization via `[authz.py:_env_int]`,
+    falling back silently to `DEFAULT_WRITE_AUTHZ_CACHE_TTL` (`60`) on
+    non-numeric values.
 -   **Process Startup, Singleton & CLI Mutations**: `[app.py:_lifespan]` starts
     asynchronous BigQuery cache warm-up via `repo().warm_async()` on FastAPI
     startup when `QMS_PROJECT` is set. `[deps.py:repo]` initializes its

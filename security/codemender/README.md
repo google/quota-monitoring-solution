@@ -127,10 +127,12 @@ plus a tabular summary.
     `[scan.sh:wc -c < "${OUTPUT}"]`: Creates or overwrites `${OUTPUT}` with
     SARIF 2.1.0 JSON (real or fallback empty SARIF) and reads back its byte
     count.
--   `[scan.sh:log]` / `[scan.sh:printf]` / `[scan.sh:cm report --format table]`
-    / `[scan.sh:echo ... >&2]`: Writes ANSI-colored progress logs, scanned file
-    lists, and tabular findings to stdout, and usage or platform errors to
-    stderr.
+-   `[scan.sh:cm --version]` / `[scan.sh:log]` / `[scan.sh:printf]` /
+    `[scan.sh:cm report --format table]` / `[scan.sh:echo ... >&2]`: Runs
+    `cm --version 2>/dev/null || echo unknown` on every invocation (even when
+    zero scannable files are found), writes ANSI-colored progress logs, scanned
+    file lists, and tabular findings to stdout, and writes usage or platform
+    errors to stderr.
 
 ## Verification
 

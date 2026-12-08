@@ -118,14 +118,17 @@ to `./sinks/README.md`.
     argparse.Namespace) -> tuple[list[str], dict[str, Placement]]`.
 -   `[cli.py:build_parser]`: Function
     `build_parser() -> argparse.ArgumentParser` for `prog="qms"` defining global
-    flags `--billing-project` (`QMS_PROJECT`, default `""`), `--organization`
-    (`QMS_ORG`, default `""`), `--projects` (`nargs="*"`, default `None`),
-    `--dataset` (`QMS_DATASET`, default `"quota_monitoring"`), `--bq-location`
-    (`QMS_BQ_LOCATION`, default `"US"`), `--days` (`int`, default `30`),
-    `--alert-threshold` (`float`, `QMS_ALERT_THRESHOLD`, default `0.80`),
-    `--alert-webhook-url` (`QMS_ALERT_WEBHOOK_URL`, default `""`),
-    `-v`/`--verbose`, and required subcommands:
-    -   `collect` (`--dry-run`; sets `days=2`, `func=cmd_collect`)
+    flags `--billing-project` (`dest="host_project"`, `QMS_PROJECT`, default
+    `""`), `--organization` (`QMS_ORG`, default `""`), `--projects`
+    (`nargs="*"`, default `None`), `--dataset` (`QMS_DATASET`, default
+    `"quota_monitoring"`), `--bq-location` (`QMS_BQ_LOCATION`, default `"US"`),
+    `--days` (`int`, default `30`), `--alert-threshold` (`float`,
+    `QMS_ALERT_THRESHOLD`, default `0.80`), `--alert-webhook-url`
+    (`QMS_ALERT_WEBHOOK_URL`, default `""`), `-v`/`--verbose`, and required
+    subcommands:
+    -   `collect` (`--dry-run`; sets `days=2`, `func=cmd_collect` — note:
+        `set_defaults(days=2)` overrides a leading top-level `--days <N>` flag;
+        use `backfill` for custom `--days` windows)
     -   `backfill` (`--dry-run`; `func=cmd_collect`)
     -   `verify` (`--limit` int default `20`, `--filter` default `""`;
         `func=cmd_verify`)
@@ -292,7 +295,7 @@ to `./sinks/README.md`.
     `[cli.py:main]`: Pipeline stages run in strict order: `resolve_projects` ->
     `enrich_placements` -> `gather` -> `build_rollups` -> `enrich_rollups`.
     Project resolution precedence is `--projects` -> `--organization` ->
-    `[billing_project]`. `cmd_collect` executes `summarise`,
+    `[args.host_project]`. `cmd_collect` executes `summarise`,
     `evaluate_breaches`, and `emit_alert_summary` before checking `--dry-run`,
     skipping only BigQuery writes (`ensure_table` -> `delete_days` -> `write`)
     on dry runs. `cmd_verify` deduplicates by `row.key.as_tuple()` keeping the
