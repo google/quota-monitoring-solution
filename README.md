@@ -449,6 +449,53 @@ try again.
     To deploy the latest unreleased code from a local clone of the QMS
     repository, set `qms_version` to `main`
 
+#### Optional: use a regional Maven Central mirror
+
+For deployments outside North America, a regional Maven Central mirror can
+reduce dependency download latency during the Java Cloud Functions build.
+This is optional; the default configuration is unchanged.
+
+Use a local source checkout rather than the prebuilt release archives. In
+the QMS module block in `terraform/example/main.tf`, set
+`qms_version = "main"`. The module then archives the local `quota-scan/` and
+`quota-notification/` directories separately.
+
+In **both** directories, create `.mvn/settings.xml` containing the following
+example for Asia Pacific:
+
+```xml
+<settings>
+  <mirrors>
+    <mirror>
+      <id>google-maven-central</id>
+      <name>Asia Pacific Maven Central mirror</name>
+      <url>https://maven-central-asia.storage-download.googleapis.com/maven2/</url>
+      <mirrorOf>central</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>
+```
+
+In each directory, create `.mvn/maven.config` with these two lines so the
+Maven build uses the supplied settings:
+
+```text
+--settings
+.mvn/settings.xml
+```
+
+See the [Maven project configuration guide](https://maven.apache.org/configure.html)
+and [Google Cloud Java buildpack documentation](https://cloud.google.com/docs/buildpacks/java#google_cloud_hosted_maven_central_mirror).
+Choose a mirror appropriate for your build location; do not put credentials
+in either file. Only Maven Central is redirected; other configured repositories
+are unaffected.
+
+Before deploying, verify that both archives contain `.mvn/settings.xml` and
+`.mvn/maven.config` alongside their respective `pom.xml` files, then inspect the
+Cloud Functions build logs to confirm dependency downloads use the selected
+mirror. If the build environment overrides the Maven settings, remove the
+optional configuration and use the default Central repository.
+
 ### 4.8 Run Terraform
 
 1.  Run terraform commands
