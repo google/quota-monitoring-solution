@@ -22,4 +22,4 @@ folders                    = "[]"
 organizations              = "[]"
 alert_log_bucket_name      = ""
 notification_email_address = ""
-threshold                  = ""
+threshold                  = "" # Required: enter your desired alert percentage, for example "80".

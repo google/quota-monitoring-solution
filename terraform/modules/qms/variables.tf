@@ -303,8 +303,16 @@ variable "organizations" {
 }
 
 variable "threshold" {
-  description = "Value of threshold for all metrics. If any metric usage >= the threshold, notification will be created"
+  description = "Non-negative whole-number percentage for all metrics (for example, 80). If any metric usage >= the threshold, notification will be created"
   type        = string
+  validation {
+    condition = try(
+      can(regex("^[0-9]+$", trimspace(var.threshold))) &&
+      tonumber(trimspace(var.threshold)) <= 2147483647,
+      false
+    )
+    error_message = "Threshold must be a non-negative whole-number percentage no larger than 2147483647 (for example, 80)."
+  }
 }
 
 variable "notification_email_address" {
