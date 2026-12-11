@@ -40,6 +40,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -199,7 +200,7 @@ public class ScanProjectQuotasHelper {
   }
 
   private static List<ProjectQuota> getPerSecondQuota(GCPProject gcpProject, Timestamp ts) {
-    HashMap<String, ProjectQuota> projectQuotas = new HashMap<>();
+    Map<List<String>, ProjectQuota> projectQuotas = new HashMap<>();
 
     try (QueryServiceClient queryServiceClient = QueryServiceClient.create()) {
       String mql =
@@ -216,8 +217,8 @@ public class ScanProjectQuotasHelper {
       QueryTimeSeriesPagedResponse response = queryServiceClient.queryTimeSeries(request);
       HashMap<String, Integer> indexMap = buildIndexMap(response.getPage().getResponse().getTimeSeriesDescriptor());
       for (TimeSeriesData data : response.iterateAll()) {
-        String key = data.getLabelValues(indexMap.get("metric.limit_name")).getStringValue() + data.getLabelValues(indexMap.get("resource.location")).getStringValue();
-        projectQuotas.put(key, populateProjectQuota(data, null, ts, indexMap, Quotas.RATE));   
+        ProjectQuota quota = populateProjectQuota(data, null, ts, indexMap, Quotas.RATE);
+        projectQuotas.put(quotaIdentity(quota), quota);
       }
     } catch (IOException e) {
       logger.log(
@@ -229,6 +230,12 @@ public class ScanProjectQuotasHelper {
     }
 
     return new ArrayList<ProjectQuota>(projectQuotas.values());
+  }
+
+  // Use separate identity components to avoid merging distinct metrics or API methods.
+  static List<String> quotaIdentity(ProjectQuota quota) {
+    return Arrays.asList(quota.getProjectId(), quota.getRegion(), quota.getMetric(),
+        quota.getApiMethod(), quota.getLimitName(), quota.getQuotaType());
   }
 
   private static List<ProjectQuota> getPerDayQuota(GCPProject gcpProject, Timestamp ts) {
