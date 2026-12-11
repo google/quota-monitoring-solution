@@ -26,12 +26,13 @@ public class QuotaThresholdTest {
     assertEquals(80, QuotaThreshold.parse("80"));
     assertEquals(95, QuotaThreshold.parse(" 95 "));
     assertEquals(0, QuotaThreshold.parse("0"));
+    assertEquals(80, QuotaThreshold.parse("00080"));
     assertEquals(Integer.MAX_VALUE, QuotaThreshold.parse("2147483647"));
   }
 
   @Test
   public void invalidThresholdsGiveAnActionableConfigurationError() {
-    for (String value : new String[] {null, "", "  ", "80.5", "-1", "eighty", "2147483648"}) {
+    for (String value : new String[] {null, "", "  ", "80.5", "-1", "+80", "eighty", "2147483648"}) {
       try {
         QuotaThreshold.parse(value);
         fail("Expected invalid threshold to be rejected");
