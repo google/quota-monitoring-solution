@@ -88,7 +88,7 @@ public class Alert {
     StringBuilder alertBuilder = new StringBuilder();
     alertBuilder.append("|" + projectId);
     alertBuilder.append("|"+region);
-    alertBuilder.append("|`"+ quotaMetric.replace(".com"," .com")+"`");
+    alertBuilder.append("|" + (quotaMetric == null ? "N/A" : "`" + quotaMetric.replace(".com", " .com") + "`"));
     //alertBuilder.append("|"+usage);
     //alertBuilder.append("|"+limit);
     alertBuilder.append("|"+ formatConsumption(currentConsumption));
