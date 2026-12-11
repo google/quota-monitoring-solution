@@ -163,6 +163,7 @@ public class ScanProjectQuotasHelper {
   }
 
   public static List<ProjectQuota> getQuota(GCPProject gcpProject, Quotas quota) {
+    int threshold = QuotaThreshold.parse(THRESHOLD);
     List<ProjectQuota> projectQuotas = new ArrayList<>();
 
     try (QueryServiceClient queryServiceClient = QueryServiceClient.create()) {
@@ -176,14 +177,14 @@ public class ScanProjectQuotasHelper {
       QueryTimeSeriesPagedResponse response = queryServiceClient.queryTimeSeries(request);
       HashMap<String, Integer> indexMap = buildIndexMap(response.getPage().getResponse().getTimeSeriesDescriptor());
       for (TimeSeriesData data : response.iterateAll()) {
-          projectQuotas.add(populateProjectQuota(data, null, ts, indexMap, quota));
+          projectQuotas.add(populateProjectQuota(data, null, ts, indexMap, quota, threshold));
       }
 
       // Get the QPD and QPS quotas
       if(quota == Quotas.RATE) {
-        projectQuotas.addAll(getPerDayQuota(gcpProject, ts));
+        projectQuotas.addAll(getPerDayQuota(gcpProject, ts, threshold));
         
-        projectQuotas.addAll(getPerSecondQuota(gcpProject, ts));
+        projectQuotas.addAll(getPerSecondQuota(gcpProject, ts, threshold));
       }
 
     } catch (IOException e) {
@@ -198,7 +199,7 @@ public class ScanProjectQuotasHelper {
     return projectQuotas;
   }
 
-  private static List<ProjectQuota> getPerSecondQuota(GCPProject gcpProject, Timestamp ts) {
+  private static List<ProjectQuota> getPerSecondQuota(GCPProject gcpProject, Timestamp ts, int threshold) {
     HashMap<String, ProjectQuota> projectQuotas = new HashMap<>();
 
     try (QueryServiceClient queryServiceClient = QueryServiceClient.create()) {
@@ -217,7 +218,7 @@ public class ScanProjectQuotasHelper {
       HashMap<String, Integer> indexMap = buildIndexMap(response.getPage().getResponse().getTimeSeriesDescriptor());
       for (TimeSeriesData data : response.iterateAll()) {
         String key = data.getLabelValues(indexMap.get("metric.limit_name")).getStringValue() + data.getLabelValues(indexMap.get("resource.location")).getStringValue();
-        projectQuotas.put(key, populateProjectQuota(data, null, ts, indexMap, Quotas.RATE));   
+        projectQuotas.put(key, populateProjectQuota(data, null, ts, indexMap, Quotas.RATE, threshold));
       }
     } catch (IOException e) {
       logger.log(
@@ -231,7 +232,7 @@ public class ScanProjectQuotasHelper {
     return new ArrayList<ProjectQuota>(projectQuotas.values());
   }
 
-  private static List<ProjectQuota> getPerDayQuota(GCPProject gcpProject, Timestamp ts) {
+  private static List<ProjectQuota> getPerDayQuota(GCPProject gcpProject, Timestamp ts, int threshold) {
     List<ProjectQuota> projectQuotas = new ArrayList<>();
     HashMap<String, Long> values = new HashMap<>() {{
       put("current", (long) 0);
@@ -277,7 +278,7 @@ public class ScanProjectQuotasHelper {
           }
         }
 
-        projectQuotas.add(populateProjectQuota(data, values, ts, indexMap, Quotas.RATE));
+        projectQuotas.add(populateProjectQuota(data, values, ts, indexMap, Quotas.RATE, threshold));
       }
     } catch (IOException e) {
       logger.log(
@@ -306,7 +307,7 @@ public class ScanProjectQuotasHelper {
   }
 
   private static ProjectQuota populateProjectQuota(
-      TimeSeriesData data, HashMap<String, Long> aggregatedData, Timestamp ts, HashMap<String, Integer> indexMap, Quotas q) {
+      TimeSeriesData data, HashMap<String, Long> aggregatedData, Timestamp ts, HashMap<String, Integer> indexMap, Quotas q, int threshold) {
     ProjectQuota projectQuota = new ProjectQuota();
 
     projectQuota.setProjectId(data.getLabelValues(indexMap.get("resource.project_id")).getStringValue());
@@ -329,7 +330,7 @@ public class ScanProjectQuotasHelper {
     }
 
     projectQuota.setQuotaLimit(data.getPointData(0).getValues(indexMap.get("limit")).getInt64Value());
-    projectQuota.setThreshold(Integer.valueOf(THRESHOLD));
+    projectQuota.setThreshold(threshold);
 
     return projectQuota;
   }
