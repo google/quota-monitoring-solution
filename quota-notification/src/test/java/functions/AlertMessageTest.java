@@ -18,6 +18,7 @@ package functions;
 import static org.junit.Assert.assertTrue;
 
 import functions.eventpojos.Alert;
+import java.util.Arrays;
 import java.util.Collections;
 import org.junit.Test;
 
@@ -46,6 +47,16 @@ public class AlertMessageTest {
         Collections.singletonList(alert(20f, 95f)), "billing");
     assertTrue(message.contains("|AppCode-billing | ProjectId | Scope |"));
     assertTrue(message.contains("|billing|project-a|global|`example`|20.0|95.0|"));
+  }
+
+  @Test
+  public void missingMetricDoesNotDiscardOtherAlerts() {
+    Alert missing = alert(null, 95f);
+    missing.setQuotaMetric(null);
+    String message = SendNotification.buildAlertMessage(
+        Arrays.asList(missing, alert(20f, 95f)), null);
+    assertTrue(message.contains("|project-a|global|N/A|N/A|95.0|"));
+    assertTrue(message.contains("|project-a|global|`example`|20.0|95.0|"));
   }
 
   @Test
