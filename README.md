@@ -490,6 +490,10 @@ Choose a mirror appropriate for your build location; do not put credentials
 in either file. Only Maven Central is redirected; other configured repositories
 are unaffected.
 
+Before deploying, run `mvn -B help:effective-settings` from each function
+source directory and check that the selected mirror appears in the effective
+settings. This checks the project configuration locally, not the remote build.
+
 Before deploying, verify that both archives contain `.mvn/settings.xml` and
 `.mvn/maven.config` alongside their respective `pom.xml` files, then inspect the
 Cloud Functions build logs to confirm dependency downloads use the selected
