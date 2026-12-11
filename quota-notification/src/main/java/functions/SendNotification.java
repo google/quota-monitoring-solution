@@ -81,7 +81,7 @@ public class SendNotification implements BackgroundFunction<PubSubMessage> {
 
       QueryJobConfiguration queryConfig =
           QueryJobConfiguration.newBuilder(
-                  "SELECT project_id, region, quota_metric, current_usage, quota_limit, current_consumption "
+                  "SELECT project_id, region, quota_metric, current_usage, quota_limit, current_consumption, max_consumption "
                       + "FROM `"
                       + HOME_PROJECT
                       + "."
@@ -118,7 +118,10 @@ public class SendNotification implements BackgroundFunction<PubSubMessage> {
         alert.setQuotaMetric(row.get("quota_metric").getStringValue());
         alert.setQuotaLimit(row.get("quota_limit").getStringValue());
         alert.setCurrentUsage(row.get("current_usage").getStringValue());
-        alert.setCurrentConsumption(row.get("current_consumption").getNumericValue().floatValue());
+        alert.setCurrentConsumption(row.get("current_consumption").isNull()
+            ? null : row.get("current_consumption").getNumericValue().floatValue());
+        alert.setMaxConsumption(row.get("max_consumption").isNull()
+            ? null : row.get("max_consumption").getNumericValue().floatValue());
 
         alerts.add(alert);
       }
@@ -132,16 +135,22 @@ public class SendNotification implements BackgroundFunction<PubSubMessage> {
   /*
    * API to build Alert Message for list of Quota metrics
    * */
-  private static String buildAlertMessage(List<Alert> alerts, String appCode){
+  static String buildAlertMessage(List<Alert> alerts, String appCode){
     StringBuilder htmlBuilder = new StringBuilder();
     htmlBuilder.append("Quota metric usage alert details\n\n");
     htmlBuilder.append("## "+alerts.size()+" quota metric usages above threshold\n\n");
     if(appCode == null)
-      htmlBuilder.append("|ProjectId | Scope | Metric  | Consumption(%) |\n");
+      htmlBuilder.append("|ProjectId | Scope | Metric  | Current consumption (%) | Max consumption (%) |\n");
     else
-      htmlBuilder.append("|AppCode-"+appCode+" | ProjectId | Scope | Metric  | Consumption(%) |\n");
-    htmlBuilder.append("|:---------|:------|:--------|:---------------|\n");
+      htmlBuilder.append("|AppCode-"+appCode+" | ProjectId | Scope | Metric  | Current consumption (%) | Max consumption (%) |\n");
+    if (appCode != null) {
+      htmlBuilder.append("|:---------");
+    }
+    htmlBuilder.append("|:---------|:------|:--------|:---------------|:---------------|\n");
     for(Alert alert : alerts){
+      if (appCode != null) {
+        htmlBuilder.append("|" + appCode);
+      }
       htmlBuilder.append(alert.toString());
       htmlBuilder.append("|\n");
     }
