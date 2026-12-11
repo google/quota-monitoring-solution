@@ -1,0 +1,22 @@
+name: Quota scan Maven
+on:
+  push:
+    branches: [fix/validate-quota-threshold-100]
+  pull_request:
+    paths:
+      - 'quota-scan/**'
+      - '.github/workflows/quota-scan-maven.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+          cache: maven
+      - run: mvn -B -ntp -f quota-scan/pom.xml verify
