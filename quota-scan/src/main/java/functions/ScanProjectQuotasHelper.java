@@ -233,10 +233,6 @@ public class ScanProjectQuotasHelper {
 
   private static List<ProjectQuota> getPerDayQuota(GCPProject gcpProject, Timestamp ts) {
     List<ProjectQuota> projectQuotas = new ArrayList<>();
-    HashMap<String, Long> values = new HashMap<>() {{
-      put("current", (long) 0);
-      put("max", (long) 0);
-    }};
 
     try (QueryServiceClient queryServiceClient = QueryServiceClient.create()) {
       // This needs to align to the day boundaries as closely as possible to that we get an
@@ -259,24 +255,9 @@ public class ScanProjectQuotasHelper {
       QueryTimeSeriesPagedResponse response = queryServiceClient.queryTimeSeries(request);
       HashMap<String, Integer> indexMap = buildIndexMap(response.getPage().getResponse().getTimeSeriesDescriptor());
       for (TimeSeriesData data : response.iterateAll()) {
-        List<PointData> stuffs = data.getPointDataList();
-
-        for (PointData pointData : stuffs) {
-         logger.info(String.format("Metric: %s, Current: %d, Max %d, Value %d%n", 
-            data.getLabelValues(indexMap.get("metric.quota_metric")).getStringValue(),
-            values.get("current"), values.get("max"),
-            pointData.getValues(0).getInt64Value()));
-
-          // Cloud Monitoring returns UTC timestamps so we need to use end of day UTC to match correctly.
-          if (pointData.getTimeInterval().getEndTime().getSeconds() == ZonedDateTime.of(today, LocalTime.MAX, ZoneId.of("UTC")).toEpochSecond()) {
-            values.replace("current", pointData.getValues(0).getInt64Value());
-          }
-
-          if (pointData.getValues(0).getInt64Value() > values.get("max")) {
-            values.replace("max", pointData.getValues(0).getInt64Value());
-          }
-        }
-
+        HashMap<String, Long> values = aggregateDailyUsage(
+            data.getPointDataList(),
+            ZonedDateTime.of(today, LocalTime.MAX, ZoneId.of("UTC")).toEpochSecond());
         projectQuotas.add(populateProjectQuota(data, values, ts, indexMap, Quotas.RATE));
       }
     } catch (IOException e) {
@@ -289,6 +270,21 @@ public class ScanProjectQuotasHelper {
     }
 
     return projectQuotas;
+  }
+
+  // Each time series represents a distinct quota; never reuse its accumulator.
+  static HashMap<String, Long> aggregateDailyUsage(List<PointData> points, long currentEndSeconds) {
+    HashMap<String, Long> values = new HashMap<>();
+    values.put("current", 0L);
+    values.put("max", 0L);
+    for (PointData point : points) {
+      long usage = point.getValues(0).getInt64Value();
+      if (point.getTimeInterval().getEndTime().getSeconds() == currentEndSeconds) {
+        values.put("current", usage);
+      }
+      values.put("max", Math.max(values.get("max"), usage));
+    }
+    return values;
   }
 
   private static HashMap<String, Integer> buildIndexMap(TimeSeriesDescriptor labels) {
