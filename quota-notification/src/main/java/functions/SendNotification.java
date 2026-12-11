@@ -115,9 +115,12 @@ public class SendNotification implements BackgroundFunction<PubSubMessage> {
         alert = new Alert();
         alert.setProjectId(row.get("project_id").getStringValue());
         alert.setRegion(row.get("region").getStringValue());
-        alert.setQuotaMetric(row.get("quota_metric").getStringValue());
-        alert.setQuotaLimit(row.get("quota_limit").getStringValue());
-        alert.setCurrentUsage(row.get("current_usage").getStringValue());
+        alert.setQuotaMetric(row.get("quota_metric").isNull()
+            ? null : row.get("quota_metric").getStringValue());
+        alert.setQuotaLimit(row.get("quota_limit").isNull()
+            ? null : row.get("quota_limit").getStringValue());
+        alert.setCurrentUsage(row.get("current_usage").isNull()
+            ? null : row.get("current_usage").getStringValue());
         alert.setCurrentConsumption(row.get("current_consumption").isNull()
             ? null : row.get("current_consumption").getNumericValue().floatValue());
         alert.setMaxConsumption(row.get("max_consumption").isNull()
