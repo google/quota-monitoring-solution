@@ -22,6 +22,7 @@ public class Alert {
   private String currentUsage;
   private String quotaLimit;
   private Float currentConsumption;
+  private Float maxConsumption;
 
   public String getProjectId() {
     return projectId;
@@ -71,14 +72,27 @@ public class Alert {
     this.currentConsumption = currentConsumption;
   }
 
+  public Float getMaxConsumption() {
+    return maxConsumption;
+  }
+
+  public void setMaxConsumption(Float maxConsumption) {
+    this.maxConsumption = maxConsumption;
+  }
+
+  private static String formatConsumption(Float consumption) {
+    return consumption == null ? "N/A" : consumption.toString();
+  }
+
   public String toString(){
     StringBuilder alertBuilder = new StringBuilder();
     alertBuilder.append("|" + projectId);
     alertBuilder.append("|"+region);
-    alertBuilder.append("|`"+ quotaMetric.replace(".com"," .com")+"`");
+    alertBuilder.append("|" + (quotaMetric == null ? "N/A" : "`" + quotaMetric.replace(".com", " .com") + "`"));
     //alertBuilder.append("|"+usage);
     //alertBuilder.append("|"+limit);
-    alertBuilder.append("|"+ currentConsumption);
+    alertBuilder.append("|"+ formatConsumption(currentConsumption));
+    alertBuilder.append("|"+ formatConsumption(maxConsumption));
     return alertBuilder.toString();
   }
 }
