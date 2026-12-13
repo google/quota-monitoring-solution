@@ -118,23 +118,25 @@ public class ListProjects implements HttpFunction {
    * API to get accessible project Ids and create a list
    * */
   private static List<String> getProjectIds() throws IOException, GeneralSecurityException {
-    List<String> projectIds = new ArrayList<>();
     // Instantiate Cloud Resource Manager Service and list projects.
-    CloudResourceManager.Projects.List request =
-        createCloudResourceManagerService().projects().list();
-    // Iterate over the project list and fetch project Ids to create a list of project Ids
-    ListProjectsResponse projectsResponse;
+    return getProjectIds(createCloudResourceManagerService().projects().list());
+  }
+
+  static List<String> getProjectIds(CloudResourceManager.Projects.List request) throws IOException {
+    List<String> projectIds = new ArrayList<>();
+    String nextPageToken;
     do {
-      projectsResponse = request.execute();
-      if (projectsResponse.getProjects() == null) {
-        continue;
+      ListProjectsResponse projectsResponse = request.execute();
+      if (projectsResponse.getProjects() != null) {
+        for (Project project : projectsResponse.getProjects()) {
+          projectIds.add(project.getProjectId());
+          logger.info("Received Project Id: " + project.getProjectId());
+        }
       }
-      for (Project project : projectsResponse.getProjects()) {
-        projectIds.add(project.getProjectId());
-        logger.info("Received Project Id: " + project.getProjectId());
-      }
-      request.setPageToken(projectsResponse.getNextPageToken());
-    } while (projectsResponse.getNextPageToken() != null);
+      // A page can contain no projects and still have a continuation token.
+      nextPageToken = projectsResponse.getNextPageToken();
+      request.setPageToken(nextPageToken);
+    } while (nextPageToken != null && !nextPageToken.isEmpty());
     return projectIds;
   }
 
