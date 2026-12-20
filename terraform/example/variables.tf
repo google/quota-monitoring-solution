@@ -1,55 +1,61 @@
-/*
-Copyright 2022 Google LLC
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-*/
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 variable "project_id" {
-  description = "Value of the Project Id to deploy the solution"
   type        = string
+  description = "Project hosting the deployment."
+}
+
+variable "organization_id" {
+  type        = string
+  description = "Organisation to scan."
 }
 
 variable "region" {
-  description = "Value of the region to deploy the solution. Use the same region as used for App Engine"
-  type        = string
+  type    = string
+  default = "asia-south1"
 }
 
-variable "service_account_email" {
-  description = "Value of the Service Account"
+variable "image" {
   type        = string
+  description = "Image reference; must exist before the Cloud Run resources are created."
 }
 
-variable "folders" {
-  description = "Value of the list of folders to be scanned for quota"
-  type        = string
+variable "dashboard_invokers" {
+  type        = list(string)
+  description = "Who may open the dashboard, e.g. [\"user:you@example.com\"]."
+  default     = []
 }
 
-variable "organizations" {
-  description = "Value of the list of organization Ids to scanned for quota"
-  type        = string
+variable "dataset_id" {
+  type    = string
+  default = "quota_monitoring"
 }
 
-variable "threshold" {
-  description = "Value of threshold for all metrics. If any metric usage >= the threshold, notification will be created"
+variable "collection_schedule" {
   type        = string
+  description = "Cron for the daily collection, in schedule_time_zone."
+  default     = "30 2 * * *"
 }
 
-variable "notification_email_address" {
-  description = "Email Address to receive email notifications"
-  type        = string
+variable "schedule_time_zone" {
+  type    = string
+  default = "Asia/Kolkata"
 }
 
-variable "alert_log_bucket_name" {
-  description = "Bucket Name for alert Log Sink (must be globally unique)"
-  type        = string
+variable "enable_alert_creation" {
+  type        = bool
+  description = "Opt in to 1-click Cloud Monitoring alert policy creation from the dashboard."
+  default     = false
 }

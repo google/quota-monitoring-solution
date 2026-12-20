@@ -1,0 +1,1194 @@
+{% extends "base.html" %}
+{% from "base.html" import set_up_alert_button %}
+
+{% macro pct_meter(ratio) -%}
+  {%- set sev = severity(ratio) -%}
+  {%- set pct_val = 0 if ratio is none else (ratio * 100) -%}
+  {%- set bar_w = 100 if pct_val > 100 else (0 if pct_val < 0 else pct_val) -%}
+  <div class="pct-cell">
+    {% if ratio is not none %}
+    <div class="pct-bar-track" aria-hidden="true">
+      <div class="pct-bar-fill"
+           style="width: {{ '%.1f' % bar_w }}%; background: var(--sev-{{ sev }}-bar);"></div>
+    </div>
+    {% endif %}
+    <span class="sev-badge sev-{{ sev }}">{{ ratio | pct }}</span>
+  </div>
+{%- endmacro %}
+
+{% macro sev_pill(ratio) -%}
+  {%- set sev = severity(ratio) -%}
+  <span class="sev-badge sev-{{ sev }}">{{ ratio | pct }}</span>
+{%- endmacro %}
+
+{% macro alert_action_cell() -%}
+  <td class="cell-alert" data-row-alert-slot data-alert-state="none">
+    {{ set_up_alert_button() }}
+  </td>
+{%- endmacro %}
+
+{% block content %}
+
+<!-- ------------------------------------------------------------- KPI strip -->
+<div class="kpi-grid">
+  <div class="kpi-card interactive" id="kpi-all" onclick="setMinRatio(0)">
+    <div class="kpi-label">
+      <span>Quotas Tracked</span>
+      <span style="color: var(--brand-blue); font-size: 10px;">Comparable</span>
+    </div>
+    <div class="kpi-value">{{ "{:,}".format(summary.get('tracked', 0)) }}</div>
+    <div class="kpi-sub">Click to show all</div>
+  </div>
+
+  <div class="kpi-card interactive" id="kpi-critical" onclick="setMinRatio(0.9)">
+    <div class="kpi-label">
+      <span>Critical (&ge; 90%)</span>
+      <span style="width:8px;height:8px;border-radius:50%;background:var(--sev-critical-bar);"></span>
+    </div>
+    <div class="kpi-value" style="color: var(--sev-critical-text);">{{ "{:,}".format(summary.get('critical', 0)) }}</div>
+    <div class="kpi-sub">30-day peak &ge; 90%</div>
+  </div>
+
+  <div class="kpi-card interactive" id="kpi-warning" onclick="setMinRatio(0.8)">
+    <div class="kpi-label">
+      <span>Warning (80–90%)</span>
+      <span style="width:8px;height:8px;border-radius:50%;background:var(--sev-warning-bar);"></span>
+    </div>
+    <div class="kpi-value" style="color: var(--sev-warning-text);">{{ "{:,}".format(summary.get('warning', 0)) }}</div>
+    <div class="kpi-sub">Click to filter &ge; 80%</div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-label"><span>Active Projects</span></div>
+    <div class="kpi-value">{{ "{:,}".format(summary.get('projects', 0)) }}</div>
+    <div class="kpi-sub">With comparable quotas</div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-label"><span>GCP Services</span></div>
+    <div class="kpi-value">{{ "{:,}".format(summary.get('services', 0)) }}</div>
+    <div class="kpi-sub">Emitting usage metrics</div>
+  </div>
+
+  <div class="kpi-card interactive" onclick="showTab('quality')">
+    <div class="kpi-label"><span>Filtered / Flagged</span></div>
+    <div class="kpi-value" style="color: var(--text-secondary);">{{ "{:,}".format(summary.get('excluded', 0)) }}</div>
+    <div class="kpi-sub">Inspect in Data Quality &rarr;</div>
+  </div>
+</div>
+
+<!-- ------------------------------------------------------------------ tabs -->
+<div class="console-tabs" role="tablist">
+  <button data-tab="risk" onclick="showTab('risk')" class="tab-btn active" id="tab-btn-risk">
+    <span>Quota Utilization &amp; Risk</span>
+    <span class="tab-count" id="tab-count-risk">{{ risk | length }}</span>
+  </button>
+  <button data-tab="movers" onclick="showTab('movers')" class="tab-btn" id="tab-btn-movers">
+    <span>7d Movers</span>
+    <span class="tab-count">{{ movers | length }}</span>
+  </button>
+  <button data-tab="hierarchy" onclick="showTab('hierarchy')" class="tab-btn" id="tab-btn-hierarchy">
+    <span>Org &amp; Folder Hierarchy</span>
+    <span class="tab-count">{{ hierarchy | length }}</span>
+  </button>
+  <button data-tab="quality" onclick="showTab('quality')" class="tab-btn" id="tab-btn-quality">
+    <span>Data Quality &amp; Guardrails</span>
+    <span class="tab-count">{{ quality | length }}</span>
+  </button>
+</div>
+
+<!-- =============================================================== TAB: RISK -->
+<section id="tab-risk" class="tab-panel" data-alert-tab>
+  <!-- Searchable Dropdown Filter Toolbar -->
+  <div class="filter-toolbar" id="risk-filter-bar">
+    <span class="filter-group-label">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
+      </svg>
+      Filter
+    </span>
+
+    <!-- 1. Project Searchable Dropdown -->
+    <div class="dd-root" id="dd-project">
+      <button type="button" class="dd-trigger" onclick="toggleDropdown('project', event)" id="dd-btn-project">
+        <span class="dd-trigger-key">Project:</span>
+        <span class="dd-trigger-val" id="dd-val-project">All</span>
+        <span class="dd-clear-inline hidden" id="dd-clr-project" onclick="clearFacet('project', event)" title="Clear project filter">&times;</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="dd-menu" id="dd-menu-project" onclick="event.stopPropagation()">
+        <div class="dd-search-wrap">
+          <input type="text" class="dd-search" id="dd-search-project"
+                 placeholder="Search project ID…" oninput="renderDropdownList('project')">
+        </div>
+        <div class="dd-list" id="dd-list-project"></div>
+      </div>
+    </div>
+
+    <!-- 2. Service Searchable Dropdown -->
+    <div class="dd-root" id="dd-service">
+      <button type="button" class="dd-trigger" onclick="toggleDropdown('service', event)" id="dd-btn-service">
+        <span class="dd-trigger-key">Service:</span>
+        <span class="dd-trigger-val" id="dd-val-service">All</span>
+        <span class="dd-clear-inline hidden" id="dd-clr-service" onclick="clearFacet('service', event)" title="Clear service filter">&times;</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="dd-menu" id="dd-menu-service" onclick="event.stopPropagation()">
+        <div class="dd-search-wrap">
+          <input type="text" class="dd-search" id="dd-search-service"
+                 placeholder="Search service (e.g. compute, aiplatform)…" oninput="renderDropdownList('service')">
+        </div>
+        <div class="dd-list" id="dd-list-service"></div>
+      </div>
+    </div>
+
+    <!-- 3. Quota Metric Searchable Dropdown -->
+    <div class="dd-root" id="dd-metric">
+      <button type="button" class="dd-trigger" onclick="toggleDropdown('metric', event)" id="dd-btn-metric">
+        <span class="dd-trigger-key">Quota Metric:</span>
+        <span class="dd-trigger-val" id="dd-val-metric">All</span>
+        <span class="dd-clear-inline hidden" id="dd-clr-metric" onclick="clearFacet('metric', event)" title="Clear quota metric filter">&times;</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div class="dd-menu" id="dd-menu-metric" onclick="event.stopPropagation()" style="width: 400px;">
+        <div class="dd-search-wrap">
+          <input type="text" class="dd-search" id="dd-search-metric"
+                 placeholder="Search quota metric…" oninput="renderDropdownList('metric')">
+        </div>
+        <div class="dd-list" id="dd-list-metric"></div>
+      </div>
+    </div>
+
+    <!-- 4. Instant Min-Peak Segmented Filter -->
+    <div class="segmented-group" role="group" aria-label="Minimum 30-day peak threshold">
+      <button type="button" class="seg-btn active" data-min="0" onclick="setMinRatio(0)">All</button>
+      <button type="button" class="seg-btn" data-min="0.5" onclick="setMinRatio(0.5)">&ge; 50%</button>
+      <button type="button" class="seg-btn" data-min="0.8" onclick="setMinRatio(0.8)">&ge; 80%</button>
+      <button type="button" class="seg-btn" data-min="0.9" onclick="setMinRatio(0.9)">&ge; 90%</button>
+    </div>
+
+    <!-- 4b. Active Assist Quota Recommender Filter Chip -->
+    <button type="button" id="btn-recommended-only" class="dd-trigger" onclick="toggleRecommendedOnly()" title="Filter to quotas flagged by Google Cloud Service Limit (Quota) Recommender">
+      <span class="dd-trigger-key">Recommended</span>
+      <span class="tab-count" id="recommended-chip-count">{{ summary.get('recommended', 0) }}</span>
+    </button>
+
+    <!-- 5. Quick Keyword Search across Location / Limit Type -->
+    <input id="quick-search" type="search" class="quick-search-input"
+           placeholder="Search location or limit type…"
+           oninput="applyFilters()">
+
+    <button type="button" id="btn-reset-all" class="btn-reset-filters hidden" onclick="resetAllFilters()">
+      Reset all
+    </button>
+
+    <div class="toolbar-right">
+      <span id="row-count" class="tabular">Showing <strong>{{ risk | length }}</strong> of {{ risk | length }} quotas</span>
+    </div>
+  </div>
+
+  <!-- Risk Data Table (10 Columns: 9 Data + Quick Alert Action) -->
+  <div class="table-card">
+    <div class="table-scroll">
+      <table class="console-table" id="risk-table">
+        <colgroup>
+          <col style="width: 12%;">
+          <col style="width: 8%;">
+          <col style="width: auto;">
+          <col style="width: 8%;">
+          <col style="width: 15%;">
+          <col style="width: 7%;">
+          <col style="width: 6%;">
+          <col style="width: 8%;">
+          <col style="width: 8%;">
+          <col class="col-alert">
+        </colgroup>
+        <thead>
+          <tr>
+            <th class="sortable" data-col="0" data-type="str" onclick="sortRiskTable(0, 'str')">
+              Project <span class="sort-indicator">&#8597;</span>
+            </th>
+            <th class="sortable" data-col="1" data-type="str" onclick="sortRiskTable(1, 'str')">
+              Service <span class="sort-indicator">&#8597;</span>
+            </th>
+            <th class="sortable" data-col="2" data-type="str" onclick="sortRiskTable(2, 'str')">
+              Quota Metric <span class="sort-indicator">&#8597;</span>
+            </th>
+            <th class="sortable" data-col="3" data-type="str" onclick="sortRiskTable(3, 'str')">
+              Location <span class="sort-indicator">&#8597;</span>
+            </th>
+            <th class="sortable" data-col="4" data-type="str" onclick="sortRiskTable(4, 'str')">
+              Limit Type <span class="sort-indicator">&#8597;</span>
+            </th>
+            <th class="sortable num-col" data-col="5" data-type="num" onclick="sortRiskTable(5, 'num')">
+              Current Limit <span class="sort-indicator">&#8597;</span>
+            </th>
+            <th class="sortable num-col" data-col="6" data-type="num" onclick="sortRiskTable(6, 'num')">
+              7d Peak <span class="sort-indicator">&#8597;</span>
+            </th>
+            <th class="sortable num-col" data-col="7" data-type="num" onclick="sortRiskTable(7, 'num')">
+              7d Peak (%) <span class="sort-indicator">&#8597;</span>
+            </th>
+            <th class="sortable num-col sorted" data-col="8" data-type="num" onclick="sortRiskTable(8, 'num')">
+              30d Peak (%) <span class="sort-indicator">&#9660;</span>
+            </th>
+            <th class="cell-alert">Alert</th>
+          </tr>
+        </thead>
+        <tbody id="risk-body">
+          {% for row in risk %}
+            {% set svc_short = row.service.split('.')[0] if row.service else '' %}
+            {% set metric_short = row.quota_metric.split('/', 1)[1] if (row.quota_metric and '/' in row.quota_metric) else (row.quota_metric or '') %}
+            <tr class="clickable-row"
+                onclick="openDrawer(this)"
+                data-project="{{ row.project_id }}"
+                data-service="{{ row.service }}"
+                data-service-short="{{ svc_short }}"
+                data-metric="{{ row.quota_metric }}"
+                data-limit="{{ row.limit_name or '' }}"
+                data-location="{{ row.location or 'global' }}"
+                data-quota-key="{{ row_quota_key(row) }}"
+                data-adjuster="{{ 'ENABLED' if row.quota_adjuster_enabled is true else ('DISABLED' if row.quota_adjuster_enabled is false else 'UNKNOWN') }}"
+                data-recommended="{{ 'TRUE' if row.has_active_recommendation is true else 'FALSE' }}"
+                data-auto-adjustable="{{ 'TRUE' if row.is_auto_adjustable is true else ('FALSE' if row.is_auto_adjustable is false else 'UNKNOWN') }}"
+                data-allows-qir="{{ 'TRUE' if row.allows_quota_increase_request is true else ('FALSE' if row.allows_quota_increase_request is false else 'UNKNOWN') }}"
+                data-ratio30="{{ row.peak_ratio_30d if row.peak_ratio_30d is not none else -1 }}"
+                data-ratio7="{{ row.peak_ratio_7d if row.peak_ratio_7d is not none else -1 }}"
+                data-peak7="{{ row.peak_usage_7d if row.peak_usage_7d is not none else -1 }}"
+                data-limitval="{{ 999999999999999999 if row.is_unlimited else (row.limit_value if row.limit_value is not none else -1) }}"
+                data-search="{{ (row.project_id ~ ' ' ~ row.service ~ ' ' ~ row.quota_metric ~ ' ' ~ (row.limit_name or '') ~ ' ' ~ (row.location or '') ~ ' ' ~ (row.quota_class or '') ~ (' recommended' if row.has_active_recommendation is true else '')) | lower }}">
+
+              <!-- 1. Project -->
+              <td class="cell-project mono" data-sort="{{ row.project_id }}">{{ row.project_id }}</td>
+
+              <!-- 2. Service -->
+              <td data-sort="{{ row.service }}">
+                <div class="cell-service-main" title="{{ row.service }}">{{ svc_short }}</div>
+              </td>
+
+              <!-- 3. Quota Metric -->
+              <td data-sort="{{ metric_short }}">
+                <div class="cell-metric-main mono" title="{{ row.quota_metric }}">
+                  {{ metric_short }}
+                  {% if row.has_active_recommendation is true %}
+                    <span class="sev-badge sev-warning" style="min-width: auto; margin-left: 4px; font-size: 10px; padding: 1px 5px;" title="Flagged by Google Cloud Service Limit (Quota) Recommender">Active Assist</span>
+                  {% endif %}
+                  {% if row.allows_quota_increase_request is false %}
+                    <span class="sev-badge sev-unknown" style="min-width: auto; margin-left: 4px; font-size: 10px; padding: 1px 5px;" title="Quota Increase Requests (QIR) are not allowed for this quota">Fixed Limit</span>
+                  {% endif %}
+                </div>
+              </td>
+
+              <!-- 4. Location -->
+              <td data-sort="{{ row.location or 'global' }}">
+                <span class="loc-chip">{{ row.location or 'global' }}</span>
+              </td>
+
+              <!-- 5. Limit Type -->
+              <td data-sort="{{ row.limit_name or '' }}">
+                <div class="limit-type-main mono">{{ row.limit_name or '—' }}</div>
+              </td>
+
+              <!-- 6. Current Limit -->
+              <td class="num-col tabular mono" data-sort="{{ 999999999999999999 if row.is_unlimited else (row.limit_value if row.limit_value is not none else -1) }}">
+                {% if row.is_unlimited %}
+                  <span class="loc-chip" style="color: var(--text-muted);">Unlimited</span>
+                {% else %}
+                  {{ row.limit_value | num }}
+                {% endif %}
+              </td>
+
+              <!-- 7. 7d Peak (numeric value) -->
+              <td class="num-col tabular mono" data-sort="{{ row.peak_usage_7d if row.peak_usage_7d is not none else -1 }}">
+                {{ row.peak_usage_7d | num }}
+              </td>
+
+              <!-- 8. 7d Peak (%) -->
+              <td class="num-col tabular" data-sort="{{ row.peak_ratio_7d if row.peak_ratio_7d is not none else -1 }}">
+                {{ pct_meter(row.peak_ratio_7d) }}
+              </td>
+
+              <!-- 9. 30d Peak (%) -->
+              <td class="num-col tabular" data-sort="{{ row.peak_ratio_30d if row.peak_ratio_30d is not none else -1 }}">
+                {{ pct_meter(row.peak_ratio_30d) }}
+              </td>
+
+              <!-- 10. Quick Alert Action -->
+              {{ alert_action_cell() }}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if not risk %}
+        <div class="dd-empty" style="padding: 36px;">
+          No comparable quotas found. Run a collection job first.
+        </div>
+      {% endif %}
+      <div id="risk-no-matches" class="dd-empty hidden" style="padding: 36px;">
+        No quotas match the selected filters. <button type="button" class="btn-reset-filters" onclick="resetAllFilters()">Reset filters</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================= TAB: MOVERS -->
+<section id="tab-movers" class="tab-panel hidden" data-alert-tab>
+  <div class="filter-toolbar" style="justify-content: space-between;">
+    <span style="color: var(--text-secondary);">
+      Quotas whose recent 7-day peak materially exceeds their preceding 21-day baseline (filtered to &ge; 5% utilization to suppress low-base noise).
+    </span>
+  </div>
+  <div class="table-card">
+    <div class="table-scroll">
+      <table class="console-table">
+        <colgroup>
+          <col style="width: 13%;">
+          <col style="width: 9%;">
+          <col style="width: auto;">
+          <col style="width: 9%;">
+          <col style="width: 15%;">
+          <col style="width: 9%;">
+          <col style="width: 9%;">
+          <col style="width: 8%;">
+          <col class="col-alert">
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Project</th>
+            <th>Service</th>
+            <th>Quota Metric</th>
+            <th>Location</th>
+            <th>Limit Type</th>
+            <th class="num-col">Prior 21d Baseline</th>
+            <th class="num-col">Last 7d Peak (%)</th>
+            <th class="num-col">Delta</th>
+            <th class="cell-alert">Alert</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in movers %}
+            {% set m_svc_short = row.service.split('.')[0] if row.service else '' %}
+            {% set m_metric_short = row.quota_metric.split('/', 1)[1] if (row.quota_metric and '/' in row.quota_metric) else (row.quota_metric or '') %}
+            <tr class="clickable-row"
+                data-project="{{ row.project_id }}"
+                data-service="{{ row.service }}"
+                data-metric="{{ row.quota_metric }}"
+                data-limit="{{ row.limit_name or '' }}"
+                data-location="{{ row.location or 'global' }}"
+                data-quota-key="{{ row_quota_key(row) }}"
+                onclick="QmsAlerts.openFromElement(this, false)">
+              <td class="cell-project mono">{{ row.project_id }}</td>
+              <td class="cell-service-main" title="{{ row.service }}">{{ m_svc_short }}</td>
+              <td class="cell-metric-main mono" title="{{ row.quota_metric }}">{{ m_metric_short }}</td>
+              <td><span class="loc-chip">{{ row.location or 'global' }}</span></td>
+              <td class="limit-type-main mono">{{ row.limit_name or '—' }}</td>
+              <td class="num-col tabular">{{ row.baseline | pct }}</td>
+              <td class="num-col tabular">{{ pct_meter(row.recent) }}</td>
+              <td class="num-col tabular mono" style="font-weight: 600; color: {% if row.delta > 0 %}var(--sev-critical-text){% else %}var(--sev-ok-text){% endif %};">
+                {{ '%+.1f' % (row.delta * 100) }} pp
+              </td>
+              {{ alert_action_cell() }}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if not movers %}
+        <div class="dd-empty" style="padding: 36px;">
+          No material movers detected (&ge; 5% utilization with 28-day baseline).
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<!-- ========================================================== TAB: HIERARCHY -->
+<section id="tab-hierarchy" class="tab-panel hidden">
+  <div class="filter-toolbar">
+    <span style="color: var(--text-secondary);">
+      Organization, Folder, and Project posture rollup — Quota Adjuster status, threshold counts, and worst 30-day peak per node.
+    </span>
+  </div>
+  <div class="table-card">
+    <div class="table-scroll">
+      <table class="console-table">
+        <thead>
+          <tr>
+            <th>Organization ID</th>
+            <th>Folder ID</th>
+            <th>Project</th>
+            <th>Quota Adjuster</th>
+            <th class="num-col">Comparable Quotas</th>
+            <th class="num-col">Recommended</th>
+            <th class="num-col">Critical (&ge; 90%)</th>
+            <th class="num-col">Warning (80–90%)</th>
+            <th class="num-col">Worst 30d Peak (%)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in hierarchy %}
+            <tr class="clickable-row" onclick="jumpToProject('{{ row.project_id }}')" title="Click to filter Risk table to {{ row.project_id }}">
+              <td class="mono" style="color: var(--text-secondary);">{{ row.org_id or '—' }}</td>
+              <td class="mono" style="color: var(--text-secondary);">{{ row.folder_id or '—' }}</td>
+              <td class="cell-project mono">{{ row.project_id }}</td>
+              <td>
+                {% if row.quota_adjuster_enabled is true %}
+                  <span class="sev-badge sev-ok" style="min-width: auto;">Enabled</span>
+                {% elif row.quota_adjuster_enabled is false %}
+                  <span class="sev-badge sev-unknown" style="min-width: auto;">Disabled</span>
+                {% else %}
+                  <span style="color: var(--text-muted);">—</span>
+                {% endif %}
+              </td>
+              <td class="num-col tabular mono">{{ row.quotas_tracked }}</td>
+              <td class="num-col tabular mono">{{ row.recommended_quotas or 0 }}</td>
+              <td class="num-col tabular mono" style="{% if row.critical_30d %}color: var(--sev-critical-text); font-weight: 700;{% endif %}">
+                {{ row.critical_30d }}
+              </td>
+              <td class="num-col tabular mono" style="{% if row.warning_30d %}color: var(--sev-warning-text); font-weight: 700;{% endif %}">
+                {{ row.warning_30d }}
+              </td>
+              <td class="num-col tabular">{{ pct_meter(row.worst_30d) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ TAB: QUALITY -->
+<section id="tab-quality" class="tab-panel hidden">
+  <div class="filter-toolbar">
+    <span style="color: var(--text-secondary);">
+      Data quality telemetry &amp; comparability guardrails. Click any flag to inspect the affected quota buckets.
+    </span>
+  </div>
+  <div style="display: grid; grid-template-columns: minmax(340px, 1fr) 2fr; gap: 16px;">
+    <div class="table-card">
+      <table class="console-table">
+        <thead>
+          <tr>
+            <th>Guardrail Flag</th>
+            <th>Status</th>
+            <th class="num-col">Daily Rows</th>
+            <th class="num-col">Quotas</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in quality %}
+            <tr class="clickable-row" onclick="loadQuality('{{ row.flag }}')">
+              <td class="mono" style="font-weight: 600;">{{ row.flag }}</td>
+              <td>
+                {% if row.flag == 'OK' or row.is_comparable %}
+                  <span class="sev-badge sev-ok" style="min-width: auto;">Charted</span>
+                {% else %}
+                  <span class="sev-badge sev-unknown" style="min-width: auto;">Withheld</span>
+                {% endif %}
+              </td>
+              <td class="num-col tabular mono">{{ "{:,}".format(row.row_count or 0) }}</td>
+              <td class="num-col tabular mono">{{ "{:,}".format(row.quota_count or 0) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="table-card" style="padding: 16px;">
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+        <h3 id="quality-title" style="margin: 0; font-size: 14px; font-weight: 600;">Select a flag on the left to inspect rows</h3>
+      </div>
+      <div id="quality-detail" class="table-scroll" style="max-height: 55vh; min-height: 200px; color: var(--text-secondary);">
+        <p style="margin: 0; color: var(--text-muted);">Click any guardrail flag row to load the distinct quota buckets carrying that flag.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========================================================= DETAIL DRAWER -->
+<div id="scrim" class="drawer-scrim" onclick="closeDrawer()"></div>
+<aside id="drawer" class="drawer-panel" aria-label="Quota 30-day history">
+  <div class="drawer-header">
+    <div>
+      <div id="drawer-title" class="mono" style="font-size: 14px; font-weight: 600; color: var(--text-primary);"></div>
+      <div id="drawer-subtitle" class="mono" style="font-size: 11.5px; color: var(--text-secondary); margin-top: 4px;"></div>
+    </div>
+    <button class="drawer-close" onclick="closeDrawer()" title="Close (Esc)">&times;</button>
+  </div>
+  <div class="drawer-body">
+    <div style="height: 250px; background: #f8fafc; border: 1px solid var(--border-subtle); border-radius: 8px; padding: 12px;">
+      <canvas id="drawer-chart"></canvas>
+    </div>
+    <div id="drawer-console-actions" style="margin-top: 14px;"></div>
+    <div id="drawer-table" style="margin-top: 16px;"></div>
+  </div>
+</aside>
+
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // --------------------------------------------------------- Filter State
+  const state = {
+    project: '',
+    service: '',
+    metric: '',
+    minRatio: {{ min_ratio or 0 }},
+    recommendedOnly: {{ 'true' if recommended_only else 'false' }},
+    quickSearch: '',
+    openMenu: null,
+    sortCol: 8,
+    sortAsc: false,
+  };
+
+  function shortMetric(val) {
+    if (!val) return '';
+    const idx = val.indexOf('/');
+    return idx !== -1 ? val.slice(idx + 1) : val;
+  }
+
+  function shortService(val) {
+    if (!val) return '';
+    return val.split('.')[0];
+  }
+
+  // Pre-index table rows once on load (< 1ms for hundreds of rows).
+  const facetCatalog = {{ (facets or []) | tojson }};
+  const totalTrackedQuotas = {{ summary.get('tracked', 0) }};
+
+  function indexDomRow(tr) {
+    return {
+      el: tr,
+      project: tr.dataset.project || '',
+      service: tr.dataset.service || '',
+      serviceShort: tr.dataset.serviceShort || '',
+      metric: tr.dataset.metric || '',
+      limit: tr.dataset.limit || '',
+      location: tr.dataset.location || '',
+      recommended: tr.dataset.recommended === 'TRUE',
+      autoAdjustable: tr.dataset.autoAdjustable || 'UNKNOWN',
+      allowsQir: tr.dataset.allowsQir || 'UNKNOWN',
+      ratio30: parseFloat(tr.dataset.ratio30 || '-1'),
+      search: tr.dataset.search || '',
+    };
+  }
+
+  let riskRows = Array.from(document.querySelectorAll('#risk-body tr')).map(indexDomRow);
+  const initialDomRowCount = riskRows.length;
+  let fetchSeq = 0;
+
+  function escHtml(val) {
+    return String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function renderPctMeterHtml(ratio, pctFmt, sev) {
+    if (ratio === null || ratio === undefined) {
+      return `<div class="pct-cell"><span class="sev-badge sev-${escHtml(sev || 'unknown')}">&mdash;</span></div>`;
+    }
+    const pctVal = ratio * 100;
+    const barW = Math.max(0, Math.min(100, pctVal)).toFixed(1);
+    return `
+      <div class="pct-cell">
+        <div class="pct-bar-track" aria-hidden="true">
+          <div class="pct-bar-fill" style="width: ${barW}%; background: var(--sev-${escHtml(sev)}-bar);"></div>
+        </div>
+        <span class="sev-badge sev-${escHtml(sev)}">${escHtml(pctFmt)}</span>
+      </div>`;
+  }
+
+  // Rendered once from base.html's set_up_alert_button macro so SSR and dynamic
+  // /api/risk rows share one single source of truth for 'Set Up' button markup.
+  const SET_UP_ALERT_BTN_HTML = {{ set_up_alert_button() | tojson }};
+
+  function buildRiskRowElement(row) {
+    const svcShort = shortService(row.service || '');
+    const metricShort = shortMetric(row.quota_metric || '');
+    const r30 = row.peak_ratio_30d !== null && row.peak_ratio_30d !== undefined ? row.peak_ratio_30d : -1;
+    const r7 = row.peak_ratio_7d !== null && row.peak_ratio_7d !== undefined ? row.peak_ratio_7d : -1;
+    const p7 = row.peak_usage_7d !== null && row.peak_usage_7d !== undefined ? row.peak_usage_7d : -1;
+    const limSort = row.is_unlimited ? 999999999999999999 : (row.limit_value !== null && row.limit_value !== undefined ? row.limit_value : -1);
+    const isRec = row.has_active_recommendation === true;
+    const autoAdj = row.is_auto_adjustable || 'UNKNOWN';
+    const allowsQir = row.allows_quota_increase_request || 'UNKNOWN';
+    const searchStr = `${row.project_id} ${row.service} ${row.quota_metric} ${row.limit_name || ''} ${row.location || ''} ${row.quota_class || ''}${isRec ? ' recommended' : ''}`.toLowerCase();
+
+    const tr = document.createElement('tr');
+    tr.className = 'clickable-row';
+    tr.setAttribute('onclick', 'openDrawer(this)');
+    tr.dataset.project = row.project_id || '';
+    tr.dataset.service = row.service || '';
+    tr.dataset.serviceShort = svcShort;
+    tr.dataset.metric = row.quota_metric || '';
+    tr.dataset.limit = row.limit_name || '';
+    tr.dataset.location = row.location || 'global';
+    tr.dataset.quotaKey = row.qms_quota_key || '';
+    tr.dataset.adjuster = row.adjuster || 'UNKNOWN';
+    tr.dataset.recommended = isRec ? 'TRUE' : 'FALSE';
+    tr.dataset.autoAdjustable = autoAdj;
+    tr.dataset.allowsQir = allowsQir;
+    tr.dataset.ratio30 = String(r30);
+    tr.dataset.ratio7 = String(r7);
+    tr.dataset.peak7 = String(p7);
+    tr.dataset.limitval = String(limSort);
+    tr.dataset.search = searchStr;
+
+    const limitCellHtml = row.is_unlimited
+      ? `<span class="loc-chip" style="color: var(--text-muted);">Unlimited</span>`
+      : escHtml(row.limit_fmt);
+
+    const recBadgeHtml = isRec
+      ? `<span class="sev-badge sev-warning" style="min-width: auto; margin-left: 4px; font-size: 10px; padding: 1px 5px;" title="Flagged by Google Cloud Service Limit (Quota) Recommender">Active Assist</span>`
+      : '';
+    const qirBadgeHtml = allowsQir === 'FALSE'
+      ? `<span class="sev-badge sev-unknown" style="min-width: auto; margin-left: 4px; font-size: 10px; padding: 1px 5px;" title="Quota Increase Requests (QIR) are not allowed for this quota">Fixed Limit</span>`
+      : '';
+
+    tr.innerHTML = `
+      <td class="cell-project mono" data-sort="${escHtml(row.project_id)}">${escHtml(row.project_id)}</td>
+      <td data-sort="${escHtml(row.service)}"><div class="cell-service-main" title="${escHtml(row.service)}">${escHtml(svcShort)}</div></td>
+      <td data-sort="${escHtml(metricShort)}"><div class="cell-metric-main mono" title="${escHtml(row.quota_metric)}">${escHtml(metricShort)}${recBadgeHtml}${qirBadgeHtml}</div></td>
+      <td data-sort="${escHtml(row.location)}"><span class="loc-chip">${escHtml(row.location || 'global')}</span></td>
+      <td data-sort="${escHtml(row.limit_name || '')}"><div class="limit-type-main mono">${escHtml(row.limit_name || '—')}</div></td>
+      <td class="num-col tabular mono" data-sort="${limSort}">${limitCellHtml}</td>
+      <td class="num-col tabular mono" data-sort="${p7}">${escHtml(row.peak7_fmt)}</td>
+      <td class="num-col tabular" data-sort="${r7}">${renderPctMeterHtml(row.peak_ratio_7d, row.pct7_fmt, row.sev7)}</td>
+      <td class="num-col tabular" data-sort="${r30}">${renderPctMeterHtml(row.peak_ratio_30d, row.pct30_fmt, row.sev30)}</td>
+      <td class="cell-alert" data-row-alert-slot data-alert-state="none">${SET_UP_ALERT_BTN_HTML}</td>
+    `;
+    return tr;
+  }
+
+  // ------------------------------------------------------------------ Tabs
+  function showTab(name, { hydrate = true } = {}) {
+    document.querySelectorAll('.tab-panel').forEach(el => el.classList.add('hidden'));
+    const target = document.getElementById('tab-' + name);
+    if (target) target.classList.remove('hidden');
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.tab === name);
+    });
+    history.replaceState(null, '', '#' + name);
+    if (
+      hydrate &&
+      target &&
+      target.dataset &&
+      target.dataset.alertTab !== undefined &&
+      window.QmsAlerts
+    ) {
+      window.QmsAlerts.scheduleRowHydration({ immediate: true });
+    }
+  }
+
+  function jumpToProject(projectId) {
+    state.project = projectId;
+    showTab('risk', { hydrate: false });
+    applyFilters(true);
+  }
+
+  // ------------------------------------------------ Searchable Dropdowns
+  function toggleDropdown(facet, ev) {
+    ev.stopPropagation();
+    const isSame = state.openMenu === facet;
+    closeAllDropdowns();
+    if (!isSame) {
+      state.openMenu = facet;
+      const menu = document.getElementById('dd-menu-' + facet);
+      const input = document.getElementById('dd-search-' + facet);
+      if (menu) menu.classList.add('open');
+      renderDropdownList(facet);
+      if (input) {
+        input.value = '';
+        renderDropdownList(facet);
+        setTimeout(() => input.focus(), 10);
+      }
+    }
+  }
+
+  function closeAllDropdowns() {
+    state.openMenu = null;
+    document.querySelectorAll('.dd-menu').forEach(m => m.classList.remove('open'));
+  }
+
+  document.addEventListener('click', () => closeAllDropdowns());
+
+  function facetOptions(facet) {
+    // Cascading counts across the full authorized facet catalog (supports 100-500+ projects
+    // even when the initial DOM table is capped at 500 rows).
+    const counts = new Map();
+    if (facetCatalog && facetCatalog.length > 0) {
+      for (const f of facetCatalog) {
+        if (facet !== 'project' && state.project && f.p !== state.project) continue;
+        if (facet !== 'service' && state.service && f.s !== state.service) continue;
+        if (facet !== 'metric' && state.metric && f.m !== state.metric) continue;
+        if (state.minRatio > 0 && f.r < state.minRatio) continue;
+        if (state.recommendedOnly && (!f.rec || f.rec <= 0)) continue;
+        const val = facet === 'project' ? f.p : (facet === 'service' ? f.s : f.m);
+        if (!val) continue;
+        const inc = state.recommendedOnly ? (f.rec || 1) : (f.c || 1);
+        counts.set(val, (counts.get(val) || 0) + inc);
+      }
+    } else {
+      for (const r of riskRows) {
+        if (facet !== 'project' && state.project && r.project !== state.project) continue;
+        if (facet !== 'service' && state.service && r.service !== state.service) continue;
+        if (facet !== 'metric' && state.metric && r.metric !== state.metric) continue;
+        if (state.minRatio > 0 && r.ratio30 < state.minRatio) continue;
+        if (state.recommendedOnly && !r.recommended) continue;
+        const val = r[facet];
+        if (!val) continue;
+        counts.set(val, (counts.get(val) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => {
+      const dispA = facet === 'metric' ? shortMetric(a[0]) : a[0];
+      const dispB = facet === 'metric' ? shortMetric(b[0]) : b[0];
+      return dispA.localeCompare(dispB);
+    });
+  }
+
+  function renderDropdownList(facet) {
+    const listEl = document.getElementById('dd-list-' + facet);
+    const searchEl = document.getElementById('dd-search-' + facet);
+    if (!listEl) return;
+    const needle = (searchEl ? searchEl.value : '').trim().toLowerCase();
+    const options = facetOptions(facet);
+    const filtered = needle
+      ? options.filter(([val]) => val.toLowerCase().includes(needle))
+      : options;
+
+    const totalCount = options.reduce((acc, [, c]) => acc + c, 0);
+    let html = '';
+
+    if (!needle) {
+      const allSelected = !state[facet] ? 'selected' : '';
+      html += `
+        <div class="dd-item ${allSelected}" onclick="selectFacet('${facet}', '')">
+          <span class="dd-item-label">All ${facet === 'metric' ? 'quota metrics' : facet + 's'}</span>
+          <span class="dd-item-count">${totalCount}</span>
+        </div>`;
+    }
+
+    if (filtered.length === 0) {
+      html += `<div class="dd-empty">No matching ${facet}s</div>`;
+    } else {
+      for (const [val, count] of filtered) {
+        const sel = state[facet] === val ? 'selected' : '';
+        const label = facet === 'metric' ? shortMetric(val) : (facet === 'service' ? shortService(val) : val);
+        html += `
+          <div class="dd-item ${sel}" data-facet="${escHtml(facet)}" data-value="${escHtml(val)}" onclick="selectFacet(this.dataset.facet, this.dataset.value)">
+            <span class="dd-item-label mono" title="${escHtml(val)}">${escHtml(label)}</span>
+            <span class="dd-item-count">${count}</span>
+          </div>`;
+      }
+    }
+    listEl.innerHTML = html;
+  }
+
+  function selectFacet(facet, value) {
+    state[facet] = value;
+    closeAllDropdowns();
+    applyFilters(true);
+  }
+
+  function clearFacet(facet, ev) {
+    ev.stopPropagation();
+    state[facet] = '';
+    closeAllDropdowns();
+    applyFilters(true);
+  }
+
+  function setMinRatio(val) {
+    state.minRatio = val;
+    applyFilters(true);
+  }
+
+  function toggleRecommendedOnly() {
+    state.recommendedOnly = !state.recommendedOnly;
+    applyFilters(true);
+  }
+
+  function resetAllFilters() {
+    state.project = '';
+    state.service = '';
+    state.metric = '';
+    state.minRatio = 0;
+    state.recommendedOnly = false;
+    state.quickSearch = '';
+    const qs = document.getElementById('quick-search');
+    if (qs) qs.value = '';
+    applyFilters(true);
+  }
+
+  function updateFilterUI(shownCount) {
+    for (const facet of ['project', 'service', 'metric']) {
+      const val = state[facet];
+      const btn = document.getElementById('dd-btn-' + facet);
+      const valSpan = document.getElementById('dd-val-' + facet);
+      const clr = document.getElementById('dd-clr-' + facet);
+      if (btn) btn.classList.toggle('has-value', Boolean(val));
+      if (valSpan) {
+        if (!val) {
+          valSpan.textContent = 'All';
+        } else if (facet === 'metric') {
+          valSpan.textContent = shortMetric(val);
+          valSpan.title = val;
+        } else if (facet === 'service') {
+          valSpan.textContent = shortService(val);
+          valSpan.title = val;
+        } else {
+          valSpan.textContent = val;
+          valSpan.title = val;
+        }
+      }
+      if (clr) clr.classList.toggle('hidden', !val);
+    }
+
+    document.querySelectorAll('.seg-btn[data-min]').forEach(btn => {
+      const m = parseFloat(btn.dataset.min || '0');
+      btn.classList.toggle('active', Math.abs(m - state.minRatio) < 0.001);
+    });
+
+    const recBtn = document.getElementById('btn-recommended-only');
+    if (recBtn) recBtn.classList.toggle('has-value', Boolean(state.recommendedOnly));
+
+    const kpiAll = document.getElementById('kpi-all');
+    const kpiCrit = document.getElementById('kpi-critical');
+    const kpiWarn = document.getElementById('kpi-warning');
+    if (kpiAll) kpiAll.classList.toggle('active-card', state.minRatio === 0 && (state.project || state.service || state.metric));
+    if (kpiCrit) kpiCrit.classList.toggle('active-card', Math.abs(state.minRatio - 0.9) < 0.001);
+    if (kpiWarn) kpiWarn.classList.toggle('active-card', Math.abs(state.minRatio - 0.8) < 0.001);
+
+    const anyActive = Boolean(
+      state.project || state.service || state.metric || state.minRatio > 0 || state.recommendedOnly || state.quickSearch
+    );
+    const resetBtn = document.getElementById('btn-reset-all');
+    if (resetBtn) resetBtn.classList.toggle('hidden', !anyActive);
+
+    const denom = Math.max(totalTrackedQuotas, riskRows.length);
+    const rowCount = document.getElementById('row-count');
+    if (rowCount) {
+      rowCount.innerHTML = `Showing <strong>${shownCount}</strong> of ${denom.toLocaleString()} quotas`;
+    }
+    const noMatches = document.getElementById('risk-no-matches');
+    if (noMatches && (riskRows.length > 0 || totalTrackedQuotas > 0)) {
+      noMatches.classList.toggle('hidden', shownCount > 0);
+    }
+  }
+
+  async function fetchServerFilteredRows() {
+    const seq = ++fetchSeq;
+    const params = new URLSearchParams({
+      project_id: state.project || '',
+      service: state.service || '',
+      quota_metric: state.metric || '',
+      min_ratio: String(state.minRatio || 0),
+      recommended_only: state.recommendedOnly ? 'true' : 'false',
+      limit: '500',
+    });
+    try {
+      const resp = await fetch('/api/risk?' + params.toString());
+      if (seq !== fetchSeq) return;
+      if (!resp.ok) {
+        applyDomFiltersOnly({ immediateHydration: true });
+        return;
+      }
+      const data = await resp.json();
+      if (seq !== fetchSeq) return;
+      const tbody = document.getElementById('risk-body');
+      if (!tbody) return;
+      const frag = document.createDocumentFragment();
+      const newRiskRows = [];
+      for (const item of (data.rows || [])) {
+        const tr = buildRiskRowElement(item);
+        frag.appendChild(tr);
+        newRiskRows.push(indexDomRow(tr));
+      }
+      tbody.innerHTML = '';
+      tbody.appendChild(frag);
+      riskRows = newRiskRows;
+      applyDomFiltersOnly({ immediateHydration: true });
+    } catch (_err) {
+      if (seq === fetchSeq) {
+        applyDomFiltersOnly({ immediateHydration: true });
+      }
+    }
+  }
+
+  function applyDomFiltersOnly({ immediateHydration = false } = {}) {
+    const qs = document.getElementById('quick-search');
+    state.quickSearch = (qs ? qs.value : '').trim().toLowerCase();
+
+    let shown = 0;
+    for (const r of riskRows) {
+      const matchProj = !state.project || r.project === state.project;
+      const matchSvc = !state.service || r.service === state.service;
+      const matchMet = !state.metric || r.metric === state.metric;
+      const matchRatio = state.minRatio <= 0 || r.ratio30 >= state.minRatio;
+      const matchRec = !state.recommendedOnly || r.recommended;
+      const matchQuick = !state.quickSearch || r.search.includes(state.quickSearch);
+
+      const hit = matchProj && matchSvc && matchMet && matchRatio && matchRec && matchQuick;
+      r.el.classList.toggle('hidden', !hit);
+      if (hit) shown++;
+    }
+    updateFilterUI(shown);
+    if (window.QmsAlerts) {
+      window.QmsAlerts.scheduleRowHydration({ immediate: immediateHydration });
+    }
+  }
+
+  function applyFilters(facetChanged = false) {
+    // When the user has more tracked quotas across 100-500+ projects than the
+    // initial 500 DOM rows, fetch the matching slice from /api/risk on facet change.
+    if (facetChanged && totalTrackedQuotas > initialDomRowCount) {
+      fetchServerFilteredRows();
+      return;
+    }
+    applyDomFiltersOnly({ immediateHydration: Boolean(facetChanged) });
+  }
+
+  // -------------------------------------------------------- Column Sorting
+  function sortRiskTable(colIdx, type) {
+    if (state.sortCol === colIdx) {
+      state.sortAsc = !state.sortAsc;
+    } else {
+      state.sortCol = colIdx;
+      state.sortAsc = type === 'str';
+    }
+
+    const tbody = document.getElementById('risk-body');
+    const dir = state.sortAsc ? 1 : -1;
+
+    riskRows.sort((a, b) => {
+      const cellA = a.el.children[colIdx];
+      const cellB = b.el.children[colIdx];
+      const rawA = cellA ? (cellA.dataset.sort ?? cellA.textContent.trim()) : '';
+      const rawB = cellB ? (cellB.dataset.sort ?? cellB.textContent.trim()) : '';
+      if (type === 'num') {
+        const numA = parseFloat(rawA);
+        const numB = parseFloat(rawB);
+        return (numA - numB) * dir;
+      }
+      return rawA.localeCompare(rawB) * dir;
+    });
+
+    const frag = document.createDocumentFragment();
+    for (const r of riskRows) {
+      frag.appendChild(r.el);
+    }
+    tbody.appendChild(frag);
+
+    document.querySelectorAll('#risk-table thead th.sortable').forEach(th => {
+      const c = parseInt(th.dataset.col, 10);
+      const ind = th.querySelector('.sort-indicator');
+      if (c === colIdx) {
+        th.classList.add('sorted');
+        if (ind) ind.innerHTML = state.sortAsc ? '&#9650;' : '&#9660;';
+      } else {
+        th.classList.remove('sorted');
+        if (ind) ind.innerHTML = '&#8597;';
+      }
+    });
+    if (window.QmsAlerts) {
+      window.QmsAlerts.scheduleRowHydration({ immediate: true });
+    }
+  }
+
+  // ---------------------------------------------------------------- Drawer
+  let chart = null;
+  let drawerHistorySeq = 0;
+
+  function extractDrawerMeta(tr) {
+    return {
+      project: tr.dataset.project || '',
+      service: tr.dataset.service || '',
+      metric: tr.dataset.metric || '',
+      limit: tr.dataset.limit || '',
+      location: tr.dataset.location || 'global',
+      adjuster: tr.dataset.adjuster || 'UNKNOWN',
+      recommended: tr.dataset.recommended === 'TRUE',
+      autoAdjustable: tr.dataset.autoAdjustable || 'UNKNOWN',
+      allowsQir: tr.dataset.allowsQir || 'UNKNOWN',
+    };
+  }
+
+  function findRiskRowInDom(partial) {
+    const pProj = partial.project || '';
+    const pSvc = partial.service || '';
+    const pMet = partial.metric || '';
+    const pLim = partial.limit || '';
+    const pLoc = partial.location || 'global';
+    const hit = riskRows.find(
+      r => r.project === pProj &&
+           (!pSvc || r.service === pSvc) &&
+           r.metric === pMet &&
+           (r.limit || '') === pLim &&
+           (r.location || 'global') === pLoc
+    );
+    return hit && hit.el ? extractDrawerMeta(hit.el) : null;
+  }
+
+  async function openDrawer(trOrMeta, opts) {
+    const options = opts || {};
+    const meta = trOrMeta && trOrMeta.dataset ? extractDrawerMeta(trOrMeta) : trOrMeta;
+    if (!meta || !meta.project || !meta.metric) return;
+    if (window.QmsAlerts && typeof window.QmsAlerts.cancelPendingQuotaLookup === 'function') {
+      window.QmsAlerts.cancelPendingQuotaLookup();
+    }
+
+    const q = new URLSearchParams({
+      project_id: meta.project,
+      service: meta.service || '',
+      quota_metric: meta.metric,
+      limit_name: meta.limit || '',
+      location: meta.location || 'global',
+    });
+    const adj = meta.adjuster || 'UNKNOWN';
+    const adjLabel = adj === 'ENABLED' ? ' · Adjuster: ON' : (adj === 'DISABLED' ? ' · Adjuster: OFF' : '');
+    document.getElementById('drawer-title').textContent = shortMetric(meta.metric);
+    document.getElementById('drawer-subtitle').textContent =
+      `${meta.project} · ${shortService(meta.service)} · ${meta.limit || 'default'} · ${meta.location || 'global'}${adjLabel}`;
+    document.getElementById('drawer').classList.add('open');
+    document.getElementById('scrim').classList.add('open');
+
+    if (window.QmsAlerts) {
+      window.QmsAlerts.loadDrawerAlertContext(meta, { focusAlert: Boolean(options.focusAlert) });
+    }
+
+    const histSeq = ++drawerHistorySeq;
+    const res = await fetch('/api/history?' + q);
+    if (!res.ok || histSeq !== drawerHistorySeq) return;
+    const { series } = await res.json();
+    if (histSeq !== drawerHistorySeq) return;
+
+    const labels = series.map(p => p.usage_date_utc);
+    const peak   = series.map(p => p.peak_ratio === null ? null : +(p.peak_ratio * 100).toFixed(2));
+
+    if (chart) chart.destroy();
+    chart = new Chart(document.getElementById('drawer-chart'), {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [{
+          label: 'Daily peak utilization (%)',
+          data: peak,
+          borderColor: '#1a73e8',
+          backgroundColor: 'rgba(26, 115, 232, 0.10)',
+          borderWidth: 2,
+          fill: true,
+          tension: 0.22,
+          spanGaps: true,
+          pointRadius: 2.5,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: {
+            beginAtZero: true,
+            ticks: { callback: v => v + '%' },
+            grid: { color: '#e2e8f0' }
+          },
+          x: {
+            grid: { display: false }
+          }
+        },
+        plugins: { legend: { display: false } }
+      }
+    });
+
+    const rows = series.slice().reverse().slice(0, 20).map(p => `
+      <tr>
+        <td class="mono">${p.usage_date_utc}</td>
+        <td class="num-col tabular mono">${p.daily_peak_usage ?? '—'}</td>
+        <td class="num-col tabular mono">${p.limit_value ?? '—'}</td>
+        <td class="num-col tabular mono">${p.peak_ratio === null ? '—' : (p.peak_ratio * 100).toFixed(2) + '%'}</td>
+        <td class="mono" style="color: var(--text-muted);">${(p.flags || []).join(', ') || 'OK'}</td>
+      </tr>`).join('');
+    document.getElementById('drawer-table').innerHTML = `
+      <div class="table-card">
+        <table class="console-table">
+          <thead>
+            <tr>
+              <th>Date (UTC)</th>
+              <th class="num-col">Daily Peak Usage</th>
+              <th class="num-col">Current Limit</th>
+              <th class="num-col">Peak (%)</th>
+              <th>Flags</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+  }
+
+
+  function closeDrawer() {
+    drawerHistorySeq++;
+    if (window.QmsAlerts && typeof window.QmsAlerts.onDrawerClose === 'function') {
+      window.QmsAlerts.onDrawerClose();
+    }
+    document.getElementById('drawer').classList.remove('open');
+    document.getElementById('scrim').classList.remove('open');
+  }
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      closeAllDropdowns();
+      closeDrawer();
+    }
+  });
+
+  // --------------------------------------------------------------- Quality
+  async function loadQuality(flag) {
+    document.getElementById('quality-title').textContent = `Flag: ${flag}`;
+    const res = await fetch('/api/quality/' + encodeURIComponent(flag));
+    const { rows } = await res.json();
+    document.getElementById('quality-detail').innerHTML = rows.length ? `
+      <table class="console-table">
+        <thead>
+          <tr>
+            <th>Project</th>
+            <th>Service</th>
+            <th>Quota Metric</th>
+            <th>Location</th>
+            <th>Limit Type</th>
+          </tr>
+        </thead>
+        <tbody>${rows.map(r => `
+          <tr>
+            <td class="cell-project mono">${r.project_id}</td>
+            <td class="cell-service-main" title="${r.service || ''}">${shortService(r.service)}</td>
+            <td class="cell-metric-main mono" title="${r.quota_metric || ''}">${shortMetric(r.quota_metric)}</td>
+            <td><span class="loc-chip">${r.location || 'global'}</span></td>
+            <td class="limit-type-main mono">${r.limit_name ?? '—'}</td>
+          </tr>`).join('')}</tbody>
+      </table>` : '<div class="dd-empty">No rows found for this flag.</div>';
+  }
+
+  // Expose explicit hooks for static alerts.js controller.
+  window.openQuotaDrawer = openDrawer;
+  window.findRiskRowInDom = findRiskRowInDom;
+
+  // Initialize tab and filter UI on load; hydrate Alert column once deferred
+  // /static/alerts.js finishes executing on DOMContentLoaded.
+  const initialHash = (location.hash || '#risk').slice(1);
+  if (['risk', 'movers', 'hierarchy', 'quality'].includes(initialHash)) {
+    showTab(initialHash);
+  }
+  applyFilters();
+  document.addEventListener('DOMContentLoaded', () => {
+    const hasActiveAlertTab = Array.from(
+      document.querySelectorAll('.tab-panel[data-alert-tab]')
+    ).some(el => !el.classList.contains('hidden'));
+    if (hasActiveAlertTab && window.QmsAlerts) {
+      window.QmsAlerts.scheduleRowHydration({ immediate: true });
+    }
+  });
+</script>
+{% endblock %}

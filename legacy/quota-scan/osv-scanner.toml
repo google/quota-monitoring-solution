@@ -1,0 +1,6 @@
+# Archived QMS v5 (legacy) Maven dependencies are preserved for reference only.
+# Active QMS v6 dependencies live at the repository root and remain gated by OSV-Scanner.
+[[PackageOverrides]]
+ecosystem = "Maven"
+ignore = true
+reason = "Archived legacy QMS v5 code preserved for reference; active v6 dependencies live at repository root."
