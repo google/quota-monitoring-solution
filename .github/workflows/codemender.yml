@@ -102,7 +102,7 @@ jobs:
       # JSON key anywhere in this repository.
       id-token: write
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # CodeMender needs history to diff a PR against its base.
           fetch-depth: 0
@@ -154,14 +154,14 @@ jobs:
 
       - name: Upload SARIF to code scanning
         if: always() && hashFiles('codemender.sarif') != ''
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: codemender.sarif
           category: codemender
 
       - name: Retain findings
         if: always() && hashFiles('codemender.sarif') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: codemender-sarif
           path: codemender.sarif
